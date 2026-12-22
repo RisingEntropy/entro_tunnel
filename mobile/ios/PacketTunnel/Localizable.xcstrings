@@ -1,0 +1,46 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "No server is configured. Open EntroTunnel and add one.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未配置服务器。请打开 EntroTunnel 添加一个。"
+          }
+        }
+      }
+    },
+    "The token of “%@” is missing. Open EntroTunnel and enter it again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”的令牌缺失。请打开 EntroTunnel 重新输入。"
+          }
+        }
+      }
+    },
+    "The tunnel stopped unexpectedly.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隧道意外停止。"
+          }
+        }
+      }
+    },
+    "Unlock this device once after restarting it, then connect again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备重启后请先解锁一次，然后重新连接。"
+          }
+        }
+      }
+    }
+  }
+}

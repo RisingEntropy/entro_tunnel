@@ -1,0 +1,4 @@
+module EntroCore {
+    header "entrotunnel.h"
+    export *
+}

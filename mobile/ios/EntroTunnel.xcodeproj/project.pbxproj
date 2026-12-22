@@ -1,0 +1,544 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		6CB77480E0F0214B7AC1764B /* grpApp */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+		9D254543540250A73DA109E9 /* grpShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		F54EF8C98C783596CEFC51FF /* grpPacketTunnel */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PacketTunnel;
+			sourceTree = "<group>";
+		};
+		D878D77CE5E777B198A71DBB /* grpTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		5E4BBD37A5424F81022C19BA /* grpConfig */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = Config;
+			sourceTree = "<group>";
+		};
+		A8BFD244A755D37339A63F91 /* xcBase */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			name = Base.xcconfig;
+			path = Config/Base.xcconfig;
+			sourceTree = "<group>";
+		};
+		4CCDCBC7EC60819CFB8BCA1C /* hdr */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			name = entrotunnel.h;
+			path = rust/include/entrotunnel.h;
+			sourceTree = "<group>";
+		};
+		3905D7917F2B3429490B01CF /* readme */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = net.daringfireball.markdown;
+			path = README.md;
+			sourceTree = "<group>";
+		};
+		F3F880C400493FDFBB80531C /* prodApp */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = EntroTunnel.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		1BB62087D0F156584C01DD2E /* prodExt */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = PacketTunnel.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		969FF417E627E2ED77BFEFBC /* prodTests */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = EntroTunnelTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		86024CAD1E83101D97359D73 /* products */ = {
+			isa = PBXGroup;
+			children = (
+				F3F880C400493FDFBB80531C /* prodApp */,
+				1BB62087D0F156584C01DD2E /* prodExt */,
+				969FF417E627E2ED77BFEFBC /* prodTests */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FAD58DE7366495DB4650CFEF /* main */ = {
+			isa = PBXGroup;
+			children = (
+				3905D7917F2B3429490B01CF /* readme */,
+				6CB77480E0F0214B7AC1764B /* grpApp */,
+				9D254543540250A73DA109E9 /* grpShared */,
+				F54EF8C98C783596CEFC51FF /* grpPacketTunnel */,
+				D878D77CE5E777B198A71DBB /* grpTests */,
+				5E4BBD37A5424F81022C19BA /* grpConfig */,
+				A8BFD244A755D37339A63F91 /* xcBase */,
+				4CCDCBC7EC60819CFB8BCA1C /* hdr */,
+				86024CAD1E83101D97359D73 /* products */,
+			);
+			sourceTree = "<group>";
+		};
+		4D46DD4AF5CDCC2545A8EF3B /* embedFile */ = {
+			isa = PBXBuildFile;
+			fileRef = 1BB62087D0F156584C01DD2E /* prodExt */;
+			settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); };
+		};
+		207AA061F9DBEF35F4C16191 /* srcEntroTunnel */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		41D7AB27F2725A5D2A61DB56 /* fwEntroTunnel */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		273E0FDB76B4D5461BF21579 /* resEntroTunnel */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A47940F220D7AE4202BF76B0 /* srcPacketTunnel */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3F679C35D880549577A67AEB /* fwPacketTunnel */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		80B9703CE1425CBB22CAE212 /* resPacketTunnel */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D48D34D501686F42A7D6A7C5 /* srcEntroTunnelTests */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		810DFA084443A25D98A652FF /* fwEntroTunnelTests */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F5BE96ECFB8394F1FD179D3F /* resEntroTunnelTests */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		269605D45C104F12CBCDC8FB /* embed */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				4D46DD4AF5CDCC2545A8EF3B /* embedFile */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C892CD662A095C611521406D /* rustScript */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust core";
+			outputPaths = (
+				"$(SRCROOT)/build/rust/$(PLATFORM_NAME)/libentrotunnel_ios.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/scripts/build-rust.sh\"\n";
+		};
+		312D3EDEEE96EDDD3259BA63 /* RustCore */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 179B647FDBAC846FFA80271A /* cfgRustCore */;
+			buildPhases = (
+				C892CD662A095C611521406D /* rustScript */,
+			);
+			dependencies = (
+			);
+			name = RustCore;
+			productName = RustCore;
+		};
+		B78342E3235D764E5418F661 /* proxyEntroTunnelRustCore */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* project */;
+			proxyType = 1;
+			remoteGlobalIDString = 312D3EDEEE96EDDD3259BA63;
+			remoteInfo = RustCore;
+		};
+		93C3F5B5F441C009C6D0D77C /* depEntroTunnelRustCore */ = {
+			isa = PBXTargetDependency;
+			target = 312D3EDEEE96EDDD3259BA63 /* RustCore */;
+			targetProxy = B78342E3235D764E5418F661 /* proxyEntroTunnelRustCore */;
+		};
+		6DD3E74EFC7BEA323D1E1044 /* proxyEntroTunnelPacketTunnel */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* project */;
+			proxyType = 1;
+			remoteGlobalIDString = 246F2C8DFC245EAF0788A89F;
+			remoteInfo = PacketTunnel;
+		};
+		6AA0CEA67251D2BAAF550C07 /* depEntroTunnelPacketTunnel */ = {
+			isa = PBXTargetDependency;
+			target = 246F2C8DFC245EAF0788A89F /* PacketTunnel */;
+			targetProxy = 6DD3E74EFC7BEA323D1E1044 /* proxyEntroTunnelPacketTunnel */;
+		};
+		B29809399641BA300C4DEAFA /* EntroTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 968678A42E26CE6820B05BE2 /* cfgEntroTunnel */;
+			buildPhases = (
+				207AA061F9DBEF35F4C16191 /* srcEntroTunnel */,
+				41D7AB27F2725A5D2A61DB56 /* fwEntroTunnel */,
+				273E0FDB76B4D5461BF21579 /* resEntroTunnel */,
+				269605D45C104F12CBCDC8FB /* embed */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				93C3F5B5F441C009C6D0D77C /* depEntroTunnelRustCore */,
+				6AA0CEA67251D2BAAF550C07 /* depEntroTunnelPacketTunnel */,
+			);
+			fileSystemSynchronizedGroups = (
+				6CB77480E0F0214B7AC1764B /* grpApp */,
+				9D254543540250A73DA109E9 /* grpShared */,
+			);
+			name = EntroTunnel;
+			productName = EntroTunnel;
+			productReference = F3F880C400493FDFBB80531C /* prodApp */;
+			productType = "com.apple.product-type.application";
+		};
+		CE4F3B1BC2F5EEB313CE339F /* proxyPacketTunnelRustCore */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* project */;
+			proxyType = 1;
+			remoteGlobalIDString = 312D3EDEEE96EDDD3259BA63;
+			remoteInfo = RustCore;
+		};
+		2C5B6C7D7ABD7CEA6BCFAE68 /* depPacketTunnelRustCore */ = {
+			isa = PBXTargetDependency;
+			target = 312D3EDEEE96EDDD3259BA63 /* RustCore */;
+			targetProxy = CE4F3B1BC2F5EEB313CE339F /* proxyPacketTunnelRustCore */;
+		};
+		246F2C8DFC245EAF0788A89F /* PacketTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 12913432C6F74E56ED8091A7 /* cfgPacketTunnel */;
+			buildPhases = (
+				A47940F220D7AE4202BF76B0 /* srcPacketTunnel */,
+				3F679C35D880549577A67AEB /* fwPacketTunnel */,
+				80B9703CE1425CBB22CAE212 /* resPacketTunnel */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2C5B6C7D7ABD7CEA6BCFAE68 /* depPacketTunnelRustCore */,
+			);
+			fileSystemSynchronizedGroups = (
+				F54EF8C98C783596CEFC51FF /* grpPacketTunnel */,
+				9D254543540250A73DA109E9 /* grpShared */,
+			);
+			name = PacketTunnel;
+			productName = PacketTunnel;
+			productReference = 1BB62087D0F156584C01DD2E /* prodExt */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		8CD6AD9D5E5E0D3A558A3E58 /* proxyEntroTunnelTestsEntroTunnel */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* project */;
+			proxyType = 1;
+			remoteGlobalIDString = B29809399641BA300C4DEAFA;
+			remoteInfo = EntroTunnel;
+		};
+		81F6D63463DDAE3D336F3685 /* depEntroTunnelTestsEntroTunnel */ = {
+			isa = PBXTargetDependency;
+			target = B29809399641BA300C4DEAFA /* EntroTunnel */;
+			targetProxy = 8CD6AD9D5E5E0D3A558A3E58 /* proxyEntroTunnelTestsEntroTunnel */;
+		};
+		06125CDE2CFB7E5D14ABECC8 /* EntroTunnelTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B934B56D376D4DEE06270685 /* cfgEntroTunnelTests */;
+			buildPhases = (
+				D48D34D501686F42A7D6A7C5 /* srcEntroTunnelTests */,
+				810DFA084443A25D98A652FF /* fwEntroTunnelTests */,
+				F5BE96ECFB8394F1FD179D3F /* resEntroTunnelTests */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				81F6D63463DDAE3D336F3685 /* depEntroTunnelTestsEntroTunnel */,
+			);
+			fileSystemSynchronizedGroups = (
+				D878D77CE5E777B198A71DBB /* grpTests */,
+			);
+			name = EntroTunnelTests;
+			productName = EntroTunnelTests;
+			productReference = 969FF417E627E2ED77BFEFBC /* prodTests */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		C56CC46ABEE1CC7CE78EC10A /* cfgprojectDebug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A8BFD244A755D37339A63F91 /* xcBase */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		E51B9D4598CBC018C0ADBEBD /* cfgprojectRelease */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A8BFD244A755D37339A63F91 /* xcBase */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		3D6E3BAAF35EF425A5D9949A /* cfgproject */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C56CC46ABEE1CC7CE78EC10A /* cfgprojectDebug */,
+				E51B9D4598CBC018C0ADBEBD /* cfgprojectRelease */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1760595828F8EBD31D548E8E /* cfgEntroTunnelDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/EntroTunnel.entitlements;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/App-Info.plist";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ET_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		E4E3B16C8B049B7BA231BA34 /* cfgEntroTunnelRelease */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/EntroTunnel.entitlements;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/App-Info.plist";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ET_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		968678A42E26CE6820B05BE2 /* cfgEntroTunnel */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1760595828F8EBD31D548E8E /* cfgEntroTunnelDebug */,
+				E4E3B16C8B049B7BA231BA34 /* cfgEntroTunnelRelease */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		38641D95379DEC136749B66F /* cfgPacketTunnelDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/EntroTunnel.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/PacketTunnel-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ET_BUNDLE_ID).tunnel";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		C9EFB331C629D9777AB79916 /* cfgPacketTunnelRelease */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/EntroTunnel.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/PacketTunnel-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ET_BUNDLE_ID).tunnel";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		12913432C6F74E56ED8091A7 /* cfgPacketTunnel */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				38641D95379DEC136749B66F /* cfgPacketTunnelDebug */,
+				C9EFB331C629D9777AB79916 /* cfgPacketTunnelRelease */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		3E23C6DD27DF4C12848801AA /* cfgEntroTunnelTestsDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				OTHER_LDFLAGS = "";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ET_BUNDLE_ID).tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EntroTunnel.app/EntroTunnel";
+			};
+			name = Debug;
+		};
+		31F6F9419A5430522B2D9A1D /* cfgEntroTunnelTestsRelease */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				OTHER_LDFLAGS = "";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ET_BUNDLE_ID).tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EntroTunnel.app/EntroTunnel";
+			};
+			name = Release;
+		};
+		B934B56D376D4DEE06270685 /* cfgEntroTunnelTests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3E23C6DD27DF4C12848801AA /* cfgEntroTunnelTestsDebug */,
+				31F6F9419A5430522B2D9A1D /* cfgEntroTunnelTestsRelease */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E0BA33854F7DE76BDAA65B7 /* cfgRustCoreDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		8D89376BC57DDAD2429A252C /* cfgRustCoreRelease */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		179B647FDBAC846FFA80271A /* cfgRustCore */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0BA33854F7DE76BDAA65B7 /* cfgRustCoreDebug */,
+				8D89376BC57DDAD2429A252C /* cfgRustCoreRelease */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		46F86FAA6BBF9AC94A7E4595 /* project */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					06125CDE2CFB7E5D14ABECC8 = {
+						TestTargetID = B29809399641BA300C4DEAFA;
+					};
+				};
+			};
+			buildConfigurationList = 3D6E3BAAF35EF425A5D9949A /* cfgproject */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = FAD58DE7366495DB4650CFEF;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 86024CAD1E83101D97359D73 /* products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B29809399641BA300C4DEAFA /* EntroTunnel */,
+				246F2C8DFC245EAF0788A89F /* PacketTunnel */,
+				312D3EDEEE96EDDD3259BA63 /* RustCore */,
+				06125CDE2CFB7E5D14ABECC8 /* EntroTunnelTests */,
+			);
+		};
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* project */;
+}

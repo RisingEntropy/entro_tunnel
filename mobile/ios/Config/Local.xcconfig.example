@@ -1,0 +1,4 @@
+// Copy to Local.xcconfig (git-ignored) and fill in your own values.
+// Bundle IDs and app groups are globally unique, so pick your own prefix.
+DEVELOPMENT_TEAM = YOURTEAMID
+ET_BUNDLE_ID = com.example.entrotunnel

@@ -1,0 +1,12 @@
+# Xcode
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcworkspace/xcshareddata/swiftpm/
+
+# Rust core
+rust/target/
+
+# Personal signing config (Team ID, bundle prefix) — see README
+Config/Local.xcconfig

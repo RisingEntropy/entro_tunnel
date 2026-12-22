@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>EntroTunnel</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>entro</string>
+			</array>
+		</dict>
+	</array>
+	<key>ETAppGroup</key>
+	<string>$(ET_APP_GROUP)</string>
+	<key>ETExtensionBundleID</key>
+	<string>$(ET_BUNDLE_ID).tunnel</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Used only when your EntroTunnel server is on the local network.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>

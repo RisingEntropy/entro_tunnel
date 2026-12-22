@@ -1,0 +1,41 @@
+# iOS native core for EntroTunnel: a static library with a small C ABI
+# (`include/entrotunnel.h`) used by both the SwiftUI app and the
+# NEPacketTunnelProvider extension. It reuses `core/core` + `core/client-core`;
+# only the iOS glue (packet pump, reconnect policy, FFI, log file) lives here.
+#
+# Detached from the desktop workspace, like mobile/android/rust.
+
+[package]
+name = "entrotunnel-ios"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+name = "entrotunnel_ios"
+# staticlib: linked by Xcode. lib: lets `cargo test` / examples use the crate.
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+entrotunnel-core = { path = "../../../core/core", default-features = false, features = ["tcp", "tls", "ws", "quic"] }
+entrotunnel-client = { path = "../../../core/client-core", default-features = false, features = ["tcp", "tls", "ws", "quic"] }
+
+ipnet = "2"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "unwind" # FFI entry points catch panics; do not switch to abort

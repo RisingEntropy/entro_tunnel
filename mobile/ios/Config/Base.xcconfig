@@ -1,0 +1,21 @@
+// Shared build settings. Personal values go in Local.xcconfig (git-ignored).
+ET_BUNDLE_ID = com.entrotunnel.ios
+ET_APP_GROUP = group.$(ET_BUNDLE_ID)
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 5.0
+TARGETED_DEVICE_FAMILY = 1,2
+CODE_SIGN_STYLE = Automatic
+
+// Rust core, built by the RustCore target into build/rust/<platform>/.
+SWIFT_INCLUDE_PATHS = $(SRCROOT)/rust/include
+LIBRARY_SEARCH_PATHS = $(inherited) $(SRCROOT)/build/rust/$(PLATFORM_NAME)
+OTHER_LDFLAGS = $(inherited) -lentrotunnel_ios
+// Only the arm64 simulator slice is built.
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
+ENABLE_USER_SCRIPT_SANDBOXING = NO
