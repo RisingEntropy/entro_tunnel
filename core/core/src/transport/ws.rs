@@ -69,6 +69,15 @@ fn split<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     (Box::new(WsSink { inner: tx }), Box::new(WsRx { inner: rx }))
 }
 
+/// The upgrade request's URL. An IPv6 literal needs brackets there.
+fn url(ep: &Endpoint) -> String {
+    let host = match ep.server_name.parse::<std::net::Ipv6Addr>() {
+        Ok(ip) => format!("[{ip}]"),
+        Err(_) => ep.server_name.clone(),
+    };
+    format!("wss://{host}:{}{}", ep.port, ep.ws_path)
+}
+
 pub async fn connect(
     ep: &Endpoint,
     sec: &ClientSecurity,
@@ -85,8 +94,7 @@ pub async fn connect(
         .await
         .map_err(|e| Error::Crypto(format!("tls connect: {e}")))?;
 
-    let url = format!("wss://{}:{}{}", ep.server_name, ep.port, ep.ws_path);
-    let (ws, _resp) = tokio_tungstenite::client_async(url, tls)
+    let (ws, _resp) = tokio_tungstenite::client_async(url(ep), tls)
         .await
         .map_err(ws_err)?;
     Ok(split(ws))
@@ -113,8 +121,7 @@ where
         .await
         .map_err(|e| Error::Crypto(format!("tls connect: {e}")))?;
 
-    let url = format!("wss://{}:{}{}", ep.server_name, ep.port, ep.ws_path);
-    let (ws, _resp) = tokio_tungstenite::client_async(url, tls)
+    let (ws, _resp) = tokio_tungstenite::client_async(url(ep), tls)
         .await
         .map_err(ws_err)?;
     Ok(split(ws))

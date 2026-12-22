@@ -16,6 +16,7 @@ use entrotunnel_core::protocol::{self, Frame, FrameReader, FrameWriter, Hello, T
 use entrotunnel_core::transport::{self, ClientSecurity, Endpoint};
 use entrotunnel_core::{Error, Result, PROTOCOL_VERSION};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -24,6 +25,11 @@ use tracing::{info, warn};
 /// The single multiplexed stream id used on each carrier tunnel (one hop carries
 /// exactly one next-hop connection).
 const CARRIER_ID: u32 = 1;
+/// Frames (of up to 32 KiB) queued for a hop. Few, so that a slow hop pushes back
+/// on the sender instead of piling up megabytes that also delay keepalives.
+const CARRIER_FRAMES: usize = 4;
+/// Longest wait for a graceful close of a hop.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A fully-established chain: the frame channel to the LAST hop, plus its Welcome.
 pub struct ChainTunnel {
@@ -107,7 +113,7 @@ async fn open_carrier(
     target: TargetAddr,
     cancel: CancellationToken,
 ) -> Result<tokio::io::DuplexStream> {
-    let (out_tx, mut out_rx) = mpsc::channel::<Frame>(1024);
+    let (out_tx, mut out_rx) = mpsc::channel::<Frame>(CARRIER_FRAMES);
     let (near, far) = tokio::io::duplex(64 * 1024);
     let (mut far_r, mut far_w) = tokio::io::split(far);
 
@@ -120,16 +126,17 @@ async fn open_carrier(
     // Writer pump: queued frames → previous hop's tunnel.
     let c1 = cancel.clone();
     tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = c1.cancelled() => break,
-                f = out_rx.recv() => match f {
-                    Some(fr) => if writer.send(&fr).await.is_err() { break; },
-                    None => break,
+        // `cancel` must also end a send that is stuck because the hop is gone.
+        tokio::select! {
+            _ = c1.cancelled() => {}
+            _ = async {
+                while let Some(fr) = out_rx.recv().await {
+                    if writer.send(&fr).await.is_err() { break; }
                 }
-            }
+            } => {}
         }
-        let _ = writer.close().await;
+        drop(out_rx); // fail the other pumps' sends
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, writer.close()).await;
     });
 
     // Uplink: bytes the next hop writes (to `near`) → StreamData on the carrier.
@@ -171,14 +178,19 @@ async fn open_carrier(
                     Ok(Frame::StreamData { id, data }) if id == CARRIER_ID => {
                         if far_w.write_all(&data).await.is_err() { break; }
                     }
-                    Ok(Frame::StreamClose { id, .. }) if id == CARRIER_ID => break,
+                    Ok(Frame::StreamClose { id, error }) if id == CARRIER_ID => {
+                        if let Some(e) = error { warn!("proxy chain: a hop could not reach the next one: {e}"); }
+                        break;
+                    }
                     Ok(Frame::Ping) => { let _ = out_pong.send(Frame::Pong).await; }
                     Ok(_) => {} // other ids / keepalive — ignore
                     Err(_) => break,
                 }
             }
         }
-        // far_w drops → `near` sees EOF.
+        // `near` must see EOF. Dropping `far_w` is not enough: the uplink pump
+        // still holds the other half of the same stream.
+        let _ = far_w.shutdown().await;
     });
 
     Ok(near)

@@ -98,14 +98,17 @@ pub async fn connect(
         .map_err(|e| Error::Crypto(format!("quic client crypto: {e}")))?;
     let client_cfg = quinn::ClientConfig::new(Arc::new(qcc));
 
-    let mut endpoint = quinn::Endpoint::client("0.0.0.0:0".parse().unwrap())
-        .map_err(|e| Error::Transport(format!("quic endpoint: {e}")))?;
-    endpoint.set_default_client_config(client_cfg);
-
     let addr = tokio::net::lookup_host((ep.host.as_str(), ep.port))
         .await?
         .next()
         .ok_or_else(|| Error::Config(format!("cannot resolve {}", ep.host)))?;
+
+    // The local socket must match the server's address family: a v4-bound socket
+    // cannot reach a v6 address (IPv6-only mobile networks hand out NAT64 ones).
+    let local = if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let mut endpoint = quinn::Endpoint::client(local.parse().unwrap())
+        .map_err(|e| Error::Transport(format!("quic endpoint: {e}")))?;
+    endpoint.set_default_client_config(client_cfg);
 
     let conn = endpoint
         .connect(addr, &ep.server_name)
