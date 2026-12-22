@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "entrotunnel-client"
-version = "0.1.0"
+version = "1.3.6"
 dependencies = [
  "async-trait",
  "base64",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "entrotunnel-core"
-version = "0.1.0"
+version = "1.3.6"
 dependencies = [
  "async-trait",
  "base64",
@@ -336,10 +336,12 @@ dependencies = [
 
 [[package]]
 name = "entrotunnel-jni"
-version = "0.1.0"
+version = "1.3.6"
 dependencies = [
+ "async-trait",
  "entrotunnel-client",
  "entrotunnel-core",
+ "ipnet",
  "jni",
  "libc",
  "once_cell",
@@ -347,6 +349,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]

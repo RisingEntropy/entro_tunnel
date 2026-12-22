@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** Shared JSON config — must match the Rust serde field names exactly. */
+/** Shared JSON config. Field names must match the Rust serde names exactly. */
 val ETJson = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
@@ -14,8 +14,8 @@ val ETJson = Json {
 @Serializable
 data class ServerEntry(
     val name: String,
-    val host: String,
-    val port: Int,
+    val host: String = "",
+    val port: Int = 8443,
     val transport: String = "tcp", // tcp | ws | quic
     val token: String = "",
     @SerialName("noise_psk") val noisePsk: String = "",
@@ -23,70 +23,100 @@ data class ServerEntry(
     @SerialName("server_name") val serverName: String? = null,
 )
 
-/** A profile is *server config only* — no mode (that is a local choice). */
+/** TLS without checking who is at the other end. (TCP uses the PSK instead.) */
+val ServerEntry.unverified: Boolean get() = tlsSkipVerify && transport != "tcp"
+
+/** A profile is *server config only* — how to connect is a device-local choice. */
 @Serializable
 data class Profile(
     val name: String,
     @SerialName("selected_server") val selectedServer: String? = null,
     val servers: List<ServerEntry> = emptyList(),
 ) {
-    fun activeServer(): ServerEntry? =
-        servers.firstOrNull { it.name == selectedServer } ?: servers.firstOrNull()
+    val activeServer: ServerEntry?
+        get() = servers.firstOrNull { it.name == selectedServer } ?: servers.firstOrNull()
 }
 
 @Serializable
 data class RouteRule(
     val target: String,
-    val via: String, // tunnel | direct | <nic>
-    val gateway: String? = null,
+    val via: String, // tunnel | direct
 )
 
-/** Device-local connection settings (the "local connection" choices). */
+/** Device-local connection settings (Rust: `ConnectionSettings`). */
 @Serializable
 data class ConnectionSettings(
-    val mode: String = "global_proxy", // global_proxy | system_proxy | http_proxy | vpn
+    val mode: String = MODE_GLOBAL,
     @SerialName("requested_ip") val requestedIp: String? = null,
     @SerialName("client_name") val clientName: String? = null,
-    @SerialName("tun_name") val tunName: String = "et0",
     @SerialName("http_listen") val httpListen: String = "127.0.0.1:7890",
     @SerialName("join_vpn") val joinVpn: Boolean = false,
     val routes: List<RouteRule> = emptyList(),
-    @SerialName("split_mode") val splitMode: String = "blacklist", // blacklist | whitelist
+    @SerialName("split_mode") val splitMode: String = SPLIT_BLACKLIST,
     val chain: List<String> = emptyList(),
-)
-
-/** Result of [Native.nativeConnect]: the VpnService.Builder config (or error). */
-@Serializable
-data class NetConfig(
-    val mode: String? = null,
-    @SerialName("assigned_ip") val assignedIp: String? = null,
-    @SerialName("prefix_len") val prefixLen: Int = 32,
-    val gateway: String? = null,
-    val mtu: Int = 1380,
-    val dns: List<String> = emptyList(),
-    val error: String? = null,
-)
-
-@Serializable
-data class Peer(val ip: String, val name: String = "")
-
-@Serializable
-data class NativeStatus(
-    val running: Boolean = false,
-    @SerialName("assigned_ip") val assignedIp: String? = null,
-    val peers: List<Peer> = emptyList(),
-    val error: String? = null,
-)
-
-val MODES = listOf("global_proxy", "system_proxy", "http_proxy", "vpn")
-
-fun modeLabel(mode: String): String = when (mode) {
-    "global_proxy" -> "Global proxy (VPN)"
-    "system_proxy" -> "System proxy"
-    "http_proxy" -> "HTTP proxy"
-    "vpn" -> "VPN (virtual LAN)"
-    else -> mode
+    @SerialName("ipv6_killswitch") val ipv6Killswitch: Boolean = true,
+) {
+    /** Whether a session with these settings puts up a system VPN. */
+    val needsVpn: Boolean get() = mode != MODE_HTTP || joinVpn
 }
 
-/** Packet modes go through the system VPN (VpnService); others don't. */
-fun isVpnMode(mode: String): Boolean = mode == "global_proxy" || mode == "vpn"
+const val MODE_GLOBAL = "global_proxy"
+const val MODE_VPN = "vpn"
+const val MODE_HTTP = "http_proxy"
+const val SPLIT_BLACKLIST = "blacklist"
+const val SPLIT_WHITELIST = "whitelist"
+
+/** Which apps use the VPN. */
+@Serializable
+enum class AppMode { ALL, ONLY, EXCEPT }
+
+@Serializable
+data class AppFilter(val mode: AppMode = AppMode.ALL, val packages: Set<String> = emptySet())
+
+@Serializable
+data class Cidr(val ip: String, val prefix: Int)
+
+/** What to configure on `VpnService.Builder` (Rust: `NetPlan`). */
+@Serializable
+data class NetPlan(
+    @SerialName("plan_rev") val planRev: Long,
+    @SerialName("needs_tun") val needsTun: Boolean,
+    val mtu: Int,
+    val addresses: List<Cidr>,
+    val routes: List<Cidr>,
+    val dns: List<String>,
+    val ipv6: String, // tunnel | block | allow
+)
+
+@Serializable
+data class Peer(val ip: String, val name: String = "", val ip6: String? = null)
+
+@Serializable
+enum class Phase {
+    @SerialName("connecting") CONNECTING,
+    @SerialName("connected") CONNECTED,
+    @SerialName("reconnecting") RECONNECTING,
+    @SerialName("waiting_network") WAITING_NETWORK,
+    @SerialName("stopped") STOPPED,
+}
+
+@Serializable
+data class Status(
+    val phase: Phase = Phase.STOPPED,
+    val mode: String? = null,
+    @SerialName("assigned_ip") val assignedIp: String? = null,
+    @SerialName("assigned_ip6") val assignedIp6: String? = null,
+    val peers: List<Peer> = emptyList(),
+    val error: String? = null,
+    val warnings: List<String> = emptyList(),
+    @SerialName("connected_secs") val connectedSecs: Long? = null,
+    val reconnects: Int = 0,
+    @SerialName("up_bytes") val upBytes: Long = 0,
+    @SerialName("down_bytes") val downBytes: Long = 0,
+    @SerialName("plan_rev") val planRev: Long = 0,
+) {
+    val active: Boolean get() = phase != Phase.STOPPED
+}
+
+@Serializable
+data class LogChunk(val next: Long, val lines: List<String>)

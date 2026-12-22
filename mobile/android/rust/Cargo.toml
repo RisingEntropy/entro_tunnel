@@ -3,14 +3,16 @@
 # A `cdylib` (`libentrotunnel_jni.so`) that the Kotlin app loads via JNI. It
 # reuses the EXISTING desktop engine crates (`entrotunnel-core` /
 # `entrotunnel-client`) unchanged — only the Android-specific glue lives here:
-# the VpnService-fd packet loop, the JNI entry points, and a log ring buffer.
+# the reconnecting session over a VpnService fd, the VpnService route planner,
+# the JNI entry points, and a log ring buffer.
 #
-# Built with `cargo-ndk` (see the app's Gradle config) into the APK's jniLibs.
+# Built by ../build-rust.sh (called from the app's Gradle build) into jniLibs.
 # Detached from the desktop workspace so the desktop build/CI never compiles it.
+# The `rlib` output lets `cargo test` exercise the engine on the dev machine.
 
 [package]
 name = "entrotunnel-jni"
-version = "0.1.0"
+version = "1.3.6"
 edition = "2021"
 publish = false
 
@@ -18,10 +20,10 @@ publish = false
 
 [lib]
 name = "entrotunnel_jni"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [features]
-# Full transport set for the real Android build (needs the NDK for ring/quinn).
+# Full transport set for the real Android build (ring needs the NDK's clang).
 default = ["tls", "ws", "quic"]
 # `tcp`-only is pure Rust — lets `cargo check --target aarch64-linux-android`
 # validate this crate WITHOUT the Android NDK installed.
@@ -34,6 +36,8 @@ quic = ["entrotunnel-core/quic", "entrotunnel-client/quic"]
 entrotunnel-core = { path = "../../../core/core", default-features = false, features = ["tcp"] }
 entrotunnel-client = { path = "../../../core/client-core", default-features = false, features = ["tcp"] }
 
+async-trait = "0.1"
+ipnet = "2"
 jni = "0.21"
 libc = "0.2"
 once_cell = "1"
@@ -43,6 +47,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+toml = "0.8"
 
 [profile.release]
 opt-level = "z"

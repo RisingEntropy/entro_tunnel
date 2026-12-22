@@ -1,88 +1,38 @@
 package com.entrotunnel.android
 
-import android.Manifest
 import android.content.Intent
-import android.net.VpnService
-import android.os.Build
+import android.graphics.Color
 import android.os.Bundle
-import android.util.Base64
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
-import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
-import com.entrotunnel.android.core.ConnectionSettings
-import com.entrotunnel.android.core.ETJson
-import com.entrotunnel.android.core.EngineController
-import com.entrotunnel.android.core.Profile
-import com.entrotunnel.android.core.isVpnMode
-import com.entrotunnel.android.data.ProfileStore
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.entrotunnel.android.ui.AppRoot
 import com.entrotunnel.android.ui.EntroTheme
-import kotlinx.serialization.encodeToString
 
 class MainActivity : ComponentActivity() {
-
-    lateinit var store: ProfileStore
-        private set
-
-    private var pendingStart: (() -> Unit)? = null
-    private lateinit var vpnConsent: ActivityResultLauncher<Intent>
-    private lateinit var notifPermission: ActivityResultLauncher<String>
+    /** An `entro://` link the app was opened with, waiting for the user's OK. */
+    private var link by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = ProfileStore(this)
-
-        vpnConsent = registerForActivityResult(StartActivityForResult()) { res ->
-            if (res.resultCode == RESULT_OK) pendingStart?.invoke()
-            pendingStart = null
-        }
-        notifPermission = registerForActivityResult(RequestPermission()) { }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        EngineController.startPolling()
+        // The app is always dark, whatever the system theme.
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        // Reopening from Recents replays the original intent; that link is old news.
+        val replayed = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !replayed) link = linkIn(intent)
         setContent {
-            EntroTheme {
-                AppRoot(store = store, onConnect = ::connect, onDisconnect = ::disconnect)
-            }
+            EntroTheme { AppRoot(link, onLinkHandled = { link = null }) }
         }
     }
 
-    /** Start a session. Packet modes go through the system-VPN consent flow. */
-    fun connect(profile: Profile, settings: ConnectionSettings) {
-        val profileJson = ETJson.encodeToString(profile)
-        val settingsJson = ETJson.encodeToString(settings)
-        if (isVpnMode(settings.mode)) {
-            val start = { EngineController.startVpn(this, profileJson, settingsJson) }
-            val prep = VpnService.prepare(this)
-            if (prep != null) {
-                pendingStart = start
-                vpnConsent.launch(prep)
-            } else {
-                start()
-            }
-        } else {
-            EngineController.startProxy(profileJson, settingsJson)
-        }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        linkIn(intent)?.let { link = it }
     }
 
-    fun disconnect() = EngineController.stop(this)
-
-    companion object {
-        /** Decode an `entro://<base64-json>` profile link (best-effort across
-         *  the standard and URL-safe base64 alphabets). */
-        fun decodeEntroLink(link: String): Profile? {
-            val b64 = link.trim().removePrefix("entro://")
-            for (flags in intArrayOf(Base64.DEFAULT, Base64.URL_SAFE or Base64.NO_WRAP)) {
-                runCatching {
-                    val json = String(Base64.decode(b64, flags))
-                    return ETJson.decodeFromString<Profile>(json)
-                }
-            }
-            return null
-        }
-    }
+    private fun linkIn(i: Intent?): String? = i?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString
 }
