@@ -610,8 +610,23 @@ where
     );
     info!(dev = %tun.name(), "TUN device up");
 
+    // Per-app split tunnelling. Before `apply`: it needs the original routes.
+    #[cfg(any(target_os = "macos", windows))]
+    let (mut splitter, split_writer) = match cfg.mode {
+        SessionMode::GlobalProxy => crate::split::start(&cfg.bypass_apps, &welcome, &tun).await.unzip(),
+        _ => (None, None),
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if !cfg.bypass_apps.is_empty() {
+        tracing::warn!("per-app split tunnelling is not available on this OS; all programs use the tunnel");
+    }
+
     // Restored on drop — kept alive across reconnects so routing/DNS persist.
     let _net_guard = netcfg::apply(cfg, &welcome, tun.name(), server_ip).await?;
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        splitter = splitter.filter(|s| s.verify());
+    }
 
     let read_buf_len = (welcome.mtu as usize).max(2048);
 
@@ -633,6 +648,18 @@ where
                     Err(e) => { tracing::debug!("tun recv: {e}"); break; }
                 }
             };
+            #[cfg(any(target_os = "macos", windows))]
+            if let Some(s) = &mut splitter {
+                use tokio::sync::mpsc::error::TrySendError;
+                // Never wait for the tunnel here: a full one must not hold up the
+                // programs that bypass it. Drop instead, like any full NIC queue.
+                if !s.take(&buf[..n]) {
+                    if let Err(TrySendError::Closed(_)) = out_tx.try_send(buf[..n].to_vec()) {
+                        break;
+                    }
+                }
+                continue;
+            }
             let pkt = buf[..n].to_vec();
             tokio::select! {
                 _ = cancel_reader.cancelled() => break,
@@ -698,6 +725,10 @@ where
     cancel.cancel();
     reader_task.abort();
     let _ = reader_task.await; // it holds the TUN device
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(writer) = split_writer {
+        let _ = writer.await; // so does this; it ends with the reader's splitter
+    }
     info!("session closed; restoring network configuration");
     Ok(())
 }

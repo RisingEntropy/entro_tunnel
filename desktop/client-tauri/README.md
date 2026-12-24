@@ -45,6 +45,27 @@ itself always runs as the normal user.
 
 On **Linux** the app still relaunches itself elevated (`pkexec`) for TUN modes.
 
+## Apps outside the tunnel
+
+Rules → **Apps outside the tunnel** lists programs that connect directly in Global
+proxy mode (macOS / Windows). The service still receives all traffic, asks the OS
+which program owns each new connection, and relays the listed programs' traffic
+over the physical network itself (`core/client-core/src/split.rs`, `procs.rs`).
+
+- Changes apply on the next connection.
+- The VPN's own subnet and queries to the tunnel's DNS servers stay in the tunnel
+  (the OS resolver makes most lookups, on behalf of every program).
+- So does anything that cannot be attributed: ping, fragmented packets, sockets
+  closed before the lookup.
+- macOS: helpers inside an app's bundle, or acting on its behalf, count as the app;
+  command-line tools count as the terminal they run in. Windows: child processes
+  count if they live in the same folder as the app or below it.
+- macOS: while splitting is on, programs that bind to the physical network interface
+  by themselves also connect directly. Otherwise they have no connection at all while
+  the tunnel is up. iPhone apps on a Mac cannot be chosen: they run from a random path.
+- If the physical network turns out not to be usable directly, splitting is switched
+  off with a warning in Logs and every program uses the tunnel.
+
 In development, enabling TUN mode installs the current debug build as the service;
 after changing service or engine code, use Settings → TUN Mode to turn it off and
 on again.

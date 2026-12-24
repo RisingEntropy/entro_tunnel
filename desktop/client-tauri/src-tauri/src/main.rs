@@ -17,6 +17,8 @@
 //! itself elevated.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apps;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,6 +108,8 @@ struct Status {
     up_bytes: u64,
     /// Payload bytes received by this desktop client during the current session.
     down_bytes: u64,
+    /// The apps the current session was started to keep outside the tunnel.
+    bypass_apps: Vec<String>,
 }
 
 /// One VPN peer shown in the GUI: its virtual IP and friendly name.
@@ -553,6 +557,7 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
     // creates one — both need root/admin.
     let needs_tun = matches!(cfg.mode, SessionMode::GlobalProxy | SessionMode::Vpn) || cfg.join_vpn;
     let requested_ip = cfg.requested_ip.map(|ip| ip.to_string());
+    let bypass_apps = cfg.bypass_apps.clone();
     let handle = start_engine(cfg, needs_tun, state.logs.clone()).await?;
     // The app is quitting: it only cleans up sessions it can see, so end this one.
     let quitting = || state.quitting.load(Ordering::SeqCst);
@@ -604,6 +609,7 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
             peers: Vec::new(),
             up_bytes: 0,
             down_bytes: 0,
+            bypass_apps: Vec::new(),
         };
         return Err(msg);
     }
@@ -620,6 +626,7 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
         peers: Vec::new(),
         up_bytes: 0,
         down_bytes: 0,
+        bypass_apps,
     };
     Ok(())
 }
@@ -882,6 +889,9 @@ fn main() {
             status,
             ping_server,
             get_logs,
+            apps::list_apps,
+            apps::check_apps,
+            apps::pick_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building EntroTunnel")

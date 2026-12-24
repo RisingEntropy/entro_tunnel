@@ -3,7 +3,7 @@
 # at the repo root. Path-depends on the shared engine crates.
 [package]
 name = "entrotunnel-app"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 
 [[bin]]
@@ -31,8 +31,20 @@ entrotunnel-service = { path = "../../service" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The file dialog of the app picker. Newer releases need a newer rustc.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+rfd = { version = "=0.17.2", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSFileManager", "NSString"] }
+
 [target.'cfg(windows)'.dependencies]
 is_elevated = "0.1"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }
 # A second launch focuses the running (tray) instance. macOS does this itself.
 tauri-plugin-single-instance = "=2.4.2"
 

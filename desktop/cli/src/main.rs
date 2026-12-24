@@ -100,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
                 tun_name: "et0".into(),
                 http_listen: "127.0.0.1:7890".into(),
                 join_vpn: false,
+                bypass_apps: Vec::new(),
                 // legacy single-server fields left empty; using `servers` below.
                 server_host: String::new(),
                 server_port: 0,

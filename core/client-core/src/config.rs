@@ -125,6 +125,11 @@ pub struct ClientConfig {
     #[serde(default)]
     pub split_mode: SplitMode,
 
+    /// Programs that bypass the tunnel in global-proxy mode (macOS / Windows).
+    /// See [`ConnectionSettings::bypass_apps`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bypass_apps: Vec<String>,
+
     /// Proxy chain: ordered server names to relay through (empty = single hop).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chain: Vec<String>,
@@ -246,6 +251,7 @@ impl ClientConfig {
             servers: profile.servers.clone(),
             routes: s.routes.clone(),
             split_mode: s.split_mode,
+            bypass_apps: s.bypass_apps.clone(),
             chain: s.chain.clone(),
             ipv6_killswitch: s.ipv6_killswitch,
         }
@@ -337,6 +343,11 @@ pub struct ConnectionSettings {
     /// Whitelist vs blacklist for the global-proxy catch-all (see [`SplitMode`]).
     #[serde(default)]
     pub split_mode: SplitMode,
+    /// Programs whose traffic bypasses the tunnel in global-proxy mode (macOS /
+    /// Windows; ignored elsewhere). Each entry is the absolute path of an
+    /// executable, or on macOS of an `.app` bundle.
+    #[serde(default)]
+    pub bypass_apps: Vec<String>,
     /// Proxy chain: ordered server names to relay through (empty = single hop).
     #[serde(default)]
     pub chain: Vec<String>,
@@ -358,6 +369,7 @@ impl Default for ConnectionSettings {
             join_vpn: false,
             routes: Vec::new(),
             split_mode: SplitMode::default(),
+            bypass_apps: Vec::new(),
             chain: Vec::new(),
             ipv6_killswitch: true,
         }

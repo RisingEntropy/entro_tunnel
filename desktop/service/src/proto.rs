@@ -16,7 +16,8 @@ use tokio_util::codec::{Framed, LinesCodec};
 /// Bump on any incompatible change to [`Request`] / [`Event`]. The shape of
 /// `Hello` itself must never change: it is how old and new builds recognise each
 /// other.
-pub const IPC_VERSION: u32 = 1;
+/// 2: `ClientConfig::bypass_apps` (a v1 service would silently ignore it).
+pub const IPC_VERSION: u32 = 2;
 
 /// Longest accepted message. A config is a few KB; this bounds memory.
 const MAX_LINE: usize = 1024 * 1024;

@@ -58,6 +58,9 @@ export interface ConnectionSettings {
   join_vpn?: boolean;
   routes?: RouteRule[];
   split_mode?: SplitMode;
+  // Programs that bypass the tunnel in global-proxy mode: absolute path of an
+  // executable, or of an .app bundle (macOS / Windows only).
+  bypass_apps?: string[];
   // Proxy chain: ordered server names (from the active profile) to relay through.
   // Empty / <2 hops = a normal single-server connection. The egress mode runs at
   // the last hop; when joining the VPN, the LAN is the first hop.
@@ -96,6 +99,8 @@ export interface Status {
   // Payload bytes for the current desktop session.
   up_bytes?: number;
   down_bytes?: number;
+  // The apps the current session was started to keep outside the tunnel.
+  bypass_apps?: string[];
 }
 
 // The privileged background service that runs TUN sessions on macOS / Windows.
@@ -116,6 +121,20 @@ export interface ServiceStatus {
   update_available: boolean;
   // A TUN session is running (possibly another user's).
   busy: boolean;
+}
+
+// A program that can be put outside the tunnel.
+export interface AppEntry {
+  name: string;
+  path: string;
+  running: boolean;
+}
+
+// A previously chosen program; `found` = still on disk.
+export interface ChosenApp {
+  name: string;
+  path: string;
+  found: boolean;
 }
 
 export const MODE_LABEL: Record<Mode, string> = {
@@ -167,4 +186,28 @@ export const api = {
   serviceUninstall: () => invoke<void>("service_uninstall"),
   pingServer: (profile: string, server: string) =>
     invoke<number>("ping_server", { profile, server }),
+
+  // Installed and running programs, running first. Slow on Windows (seconds).
+  listApps: () => invoke<{ supported: boolean; apps: AppEntry[] }>("list_apps"),
+  // Name + presence of already chosen programs (quick).
+  checkApps: (paths: string[]) =>
+    invoke<{ supported: boolean; apps: ChosenApp[] }>("check_apps", { paths }),
+  // Native file dialog; null = cancelled.
+  pickApp: () => invoke<AppEntry | null>("pick_app"),
 };
+
+let lastPatch: Promise<unknown> = Promise.resolve();
+
+// Change some settings and keep the rest as stored. One at a time and always on
+// top of the latest stored state, so parts of the UI that each own a few fields
+// cannot overwrite one another.
+export function patchSettings(
+  patch: (current: ConnectionSettings) => Partial<ConnectionSettings>,
+): Promise<void> {
+  const run = lastPatch.then(async () => {
+    const { settings } = await api.getState();
+    await api.setSettings({ ...settings, ...patch(settings) });
+  });
+  lastPatch = run.catch(() => {});
+  return run;
+}

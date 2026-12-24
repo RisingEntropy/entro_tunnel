@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import logoUrl from "./logo.svg";
 import {
+  IconApps,
   IconArrowDown,
   IconArrowUp,
   IconClose,
@@ -27,6 +28,9 @@ import {
 } from "./icons";
 import {
   api,
+  patchSettings,
+  AppEntry,
+  ChosenApp,
   Profile,
   ServerEntry,
   Status,
@@ -102,6 +106,11 @@ function activeProfileName(local: LocalState, profiles: Profile[]) {
     : profiles[0]?.name ?? "";
 }
 
+// The chosen apps as one comparable value, whatever their order.
+function appsKey(s: { bypass_apps?: string[] }) {
+  return JSON.stringify([...(s.bypass_apps ?? [])].sort());
+}
+
 function formatBytes(n: number | undefined) {
   let v = Math.max(0, Number(n ?? 0));
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -147,6 +156,7 @@ export default function App() {
     try { localStorage.setItem("et-theme", theme); } catch { /* ignore */ }
   }, [theme]);
   const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
+
 
   const refresh = useCallback(async () => {
     try {
@@ -208,7 +218,13 @@ export default function App() {
         {page === "proxies" && <Proxies profiles={profiles} local={local} status={status} onChange={refresh} />}
         {page === "profiles" && <Profiles profiles={profiles} onChange={refresh} />}
         {page === "connections" && <Connections profiles={profiles} local={local} status={status} onChange={refresh} />}
-        {page === "rules" && <RulesPage local={local} onChange={refresh} />}
+        {page === "rules" && (
+          <RulesPage
+            local={local}
+            reconnect={status.connected && status.mode === "global_proxy" && appsKey(status) !== appsKey(local.settings)}
+            onChange={refresh}
+          />
+        )}
         {page === "logs" && <Logs />}
         {page === "settings" && <SettingsPage local={local} connected={status.connected} onChange={refresh} />}
       </main>
@@ -307,12 +323,12 @@ function Dashboard({
 
   const setMode = async (m: Mode) => {
     if (connected) return;
-    await api.setSettings({ ...local.settings, mode: m });
+    await patchSettings(() => ({ mode: m }));
     onChange();
   };
   const setJoin = async (v: boolean) => {
     if (connected) return;
-    await api.setSettings({ ...local.settings, join_vpn: v });
+    await patchSettings(() => ({ join_vpn: v }));
     onChange();
   };
   const setActive = async (name: string) => {
@@ -559,7 +575,7 @@ function Connections({ profiles, local, status, onChange }: { profiles: Profile[
     if (status.connected) return;
     const c = f(chainRef.current);
     chainRef.current = c;
-    api.setSettings({ ...local.settings, chain: c }).then(onChange).catch(() => {});
+    patchSettings(() => ({ chain: c })).then(onChange).catch(() => {});
   };
   const addHop = () => mutateChain((prev) => [...prev, chainServers[0]?.name ?? ""]);
   const setHop = (i: number, name: string) => mutateChain((prev) => prev.map((h, idx) => (idx === i ? name : h)));
@@ -1045,7 +1061,7 @@ function TomlExportModal({ data, onClose }: { data: { path: string; toml: string
   );
 }
 
-function RulesPage({ local, onChange }: { local: LocalState; onChange: () => void }) {
+function RulesPage({ local, reconnect, onChange }: { local: LocalState; reconnect: boolean; onChange: () => void }) {
   const [s, setS] = useState<ConnectionSettings>(local.settings);
   const [saved, setSaved] = useState(false);
   const routes = s.routes ?? [];
@@ -1055,7 +1071,7 @@ function RulesPage({ local, onChange }: { local: LocalState; onChange: () => voi
   const addRoute = () => set("routes", [...routes, { target: "", via: splitMode === "whitelist" ? "tunnel" : "direct" }]);
   const removeRoute = (i: number) => set("routes", routes.filter((_, idx) => idx !== i));
   const save = async () => {
-    await api.setSettings({ ...local.settings, routes, split_mode: s.split_mode });
+    await patchSettings(() => ({ routes, split_mode: s.split_mode }));
     setSaved(true);
     onChange();
     setTimeout(() => setSaved(false), 1200);
@@ -1089,7 +1105,139 @@ function RulesPage({ local, onChange }: { local: LocalState; onChange: () => voi
         </div>
         <button className="btn ghost with-icon" onClick={addRoute}><IconPlus size={16} />Add rule</button>
       </div>
+      <BypassAppsPanel paths={local.settings.bypass_apps ?? []} reconnect={reconnect} onChange={onChange} />
     </>
+  );
+}
+
+const samePath = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// Per-app split tunnelling. Saves by itself, separately from "Save rules".
+function BypassAppsPanel({ paths, reconnect, onChange }: { paths: string[]; reconnect: boolean; onChange: () => void }) {
+  const [supported, setSupported] = useState(false);
+  const [details, setDetails] = useState<ChosenApp[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const key = JSON.stringify(paths);
+  useEffect(() => {
+    let alive = true;
+    // Asked separately: looking at the apps can hang on a dead network share.
+    api.checkApps([]).then((r) => alive && setSupported(r.supported)).catch(() => {});
+    api.checkApps(JSON.parse(key)).then((r) => alive && setDetails(r.apps)).catch(() => {});
+    return () => { alive = false; };
+  }, [key]);
+  if (!supported) return null;
+
+  const update = async (change: (current: string[]) => string[]) => {
+    setErr(null);
+    try {
+      await patchSettings((s) => ({ bypass_apps: change(s.bypass_apps ?? []) }));
+    } catch (e) {
+      setErr(errorText(e));
+    }
+    onChange();
+  };
+  const add = (added: string[]) => {
+    setAdding(false);
+    update((current) => [...current, ...added.filter((p) => !current.some((c) => samePath(c, p)))]);
+  };
+  return (
+    <div className="panel apps-panel">
+      <PanelHead icon={<IconApps size={19} />} title="Apps outside the tunnel" hint={`${paths.length} app${paths.length === 1 ? "" : "s"}`} />
+      <p className="panel-copy">
+        These apps connect directly in Global proxy mode. Changes are saved right away and take effect on the next connection. DNS lookups and the VPN's own network still use the tunnel.
+      </p>
+      {reconnect && <div className="tag-row"><span className="tag warn">Reconnect to apply</span></div>}
+      <div className="app-list">
+        {paths.map((path) => {
+          const app = details.find((d) => d.path === path);
+          return (
+            <div className="app-row" key={path}>
+              <AppLabel name={app?.name ?? path.split(/[\\/]/).pop() ?? path} path={path} />
+              {app && !app.found && <span className="tag warn">Not found</span>}
+              <button className="btn icon-only danger" onClick={() => update((c) => c.filter((p) => p !== path))} aria-label="Remove app"><IconTrash size={16} /></button>
+            </div>
+          );
+        })}
+        {paths.length === 0 && <EmptyState text="No apps. Every app uses the tunnel." />}
+      </div>
+      <button className="btn ghost with-icon" onClick={() => setAdding(true)}><IconPlus size={16} />Add app</button>
+      {err && <div className="msg err">{err}</div>}
+      {adding && <AppPickerModal chosen={paths} onClose={() => setAdding(false)} onAdd={add} />}
+    </div>
+  );
+}
+
+function AppLabel({ name, path }: { name: string; path: string }) {
+  return <div className="app-label"><b>{name}</b><span title={path}>{path}</span></div>;
+}
+
+function AppPickerModal({ chosen, onClose, onAdd }: { chosen: string[]; onClose: () => void; onAdd: (paths: string[]) => void }) {
+  const [apps, setApps] = useState<AppEntry[] | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [browsing, setBrowsing] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    // Keep what was browsed to while the list was loading.
+    const show = (list: AppEntry[]) =>
+      alive && setApps((old) => [...(old ?? []).filter((o) => !list.some((a) => samePath(a.path, o.path))), ...list]);
+    api.listApps().then((r) => show(r.apps)).catch((e) => {
+      show([]);
+      if (alive) setErr(errorText(e));
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const isPicked = (path: string) => picked.some((p) => samePath(p, path));
+  const toggle = (path: string) => setPicked(isPicked(path) ? picked.filter((p) => !samePath(p, path)) : [...picked, path]);
+  const browse = async () => {
+    setBrowsing(true);
+    setErr(null);
+    try {
+      const app = await api.pickApp();
+      if (app && chosen.some((c) => samePath(c, app.path))) {
+        setErr(`${app.name} is already in the list`);
+      } else if (app) {
+        const known = apps?.find((a) => samePath(a.path, app.path)) ?? app;
+        if (known === app) setApps((old) => [app, ...(old ?? [])]);
+        setPicked((p) => [...p.filter((x) => !samePath(x, known.path)), known.path]);
+        setQuery("");
+      }
+    } catch (e) {
+      setErr(errorText(e));
+    }
+    setBrowsing(false);
+  };
+  const q = query.trim().toLowerCase();
+  const shown = (apps ?? []).filter(
+    (a) => !chosen.some((c) => samePath(c, a.path)) && (a.name.toLowerCase().includes(q) || a.path.toLowerCase().includes(q)),
+  );
+  return (
+    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && !browsing && onClose()}>
+      <div className="modal">
+        <h3>Add apps</h3>
+        <p className="hint">Selected apps will connect directly, outside the tunnel.</p>
+        <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search apps" />
+        <div className="app-list app-picker">
+          {shown.map((a) => (
+            <label className="app-row" key={a.path}>
+              <input type="checkbox" checked={isPicked(a.path)} onChange={() => toggle(a.path)} />
+              <AppLabel name={a.name} path={a.path} />
+              {a.running && <span className="tag">Running</span>}
+            </label>
+          ))}
+          {shown.length === 0 && <EmptyState text={apps ? "No matching apps. Use Browse to pick a file." : "Looking for apps..."} />}
+        </div>
+        {err && <div className="msg err">{err}</div>}
+        <div className="foot">
+          <button className="btn ghost foot-start" onClick={browse} disabled={browsing}>Browse...</button>
+          <button className="btn ghost" onClick={onClose} disabled={browsing}>Cancel</button>
+          <button className="btn" onClick={() => onAdd(picked)} disabled={browsing || !picked.length}>{picked.length > 1 ? `Add ${picked.length} apps` : "Add app"}</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1098,14 +1246,13 @@ function SettingsPage({ local, connected, onChange }: { local: LocalState; conne
   const [saved, setSaved] = useState(false);
   const set = (k: keyof ConnectionSettings, v: unknown) => setS({ ...s, [k]: v });
   const save = async () => {
-    await api.setSettings({
-      ...local.settings,
+    await patchSettings(() => ({
       tun_name: s.tun_name,
       http_listen: s.http_listen,
       requested_ip: s.requested_ip,
       client_name: s.client_name,
       ipv6_killswitch: s.ipv6_killswitch,
-    });
+    }));
     setSaved(true);
     onChange();
     setTimeout(() => setSaved(false), 1200);

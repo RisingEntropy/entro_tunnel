@@ -4,6 +4,7 @@
 // untouched. Default size 20; stroke scales with size (no absoluteStrokeWidth)
 // to match the previous look.
 import {
+  AppWindow,
   ArrowDown,
   ArrowUp,
   Download,
@@ -41,6 +42,7 @@ export const IconProxy = make(Network);
 export const IconProfiles = make(Layers);
 export const IconConnections = make(Globe);
 export const IconRules = make(Split);
+export const IconApps = make(AppWindow);
 export const IconLogs = make(ScrollText);
 export const IconSettings = make(Settings);
 export const IconPower = make(Power);

@@ -242,6 +242,10 @@ fn validate(mut cfg: ClientConfig) -> Result<ClientConfig, String> {
             return Err(format!("invalid interface name {:?} in a routing rule", r.via));
         }
     }
+    // Only ever compared with paths; just bound the work per connection.
+    if cfg.bypass_apps.len() > 1000 || cfg.bypass_apps.iter().any(|a| a.len() > 4096) {
+        return Err("too many programs excluded from the tunnel".into());
+    }
     if matches!(cfg.mode, SessionMode::HttpProxy) {
         // Don't hand out privileged ports to unprivileged users.
         let port = cfg.http_listen.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
@@ -431,6 +435,8 @@ pub(crate) mod tests {
         }
         assert!(ok(serde_json::json!({"tun_name":"-x"})).is_err());
         assert!(ok(serde_json::json!({"tun_name":""})).is_err());
+        assert!(ok(serde_json::json!({"bypass_apps":["/Applications/Some App.app"]})).is_ok());
+        assert!(ok(serde_json::json!({"bypass_apps":["x".repeat(5000)]})).is_err());
         // Pure proxy modes have no business running as root.
         assert!(ok(serde_json::json!({"mode":"http_proxy"})).is_err());
         assert!(ok(serde_json::json!({"mode":"system_proxy"})).is_err());

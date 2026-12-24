@@ -16,7 +16,11 @@ pub mod config;
 pub mod engine;
 pub mod latency;
 pub mod netcfg;
+#[cfg(any(target_os = "macos", windows))]
+pub mod procs;
 pub mod proxy;
+#[cfg(any(target_os = "macos", windows))]
+mod split;
 pub mod sysproxy;
 
 /// The TUN device abstraction lives in `entrotunnel-core` so the server can
