@@ -17,6 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info};
 
@@ -53,7 +54,10 @@ pub async fn run_http_mode(
     // the server for the peer list. `_lan_guard` restores routes when dropped.
     let mut tun: Option<Arc<TunDevice>> = None;
     let mut _lan_guard: Option<crate::netcfg::NetGuard> = None;
-    let mut aux_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    // Aborted when this function returns or is dropped, so nothing (sockets, the
+    // TUN) outlives the session.
+    let mut tasks = JoinSet::new();
+    let mut conns = JoinSet::new();
     if member {
         let dev = Arc::new(
             TunDevice::create(&TunConfig {
@@ -72,7 +76,7 @@ pub async fn run_http_mode(
         let out_up = out_tx.clone();
         let cancel_up = cancel.clone();
         let buf_len = (welcome.mtu as usize).max(2048);
-        aux_tasks.push(tokio::spawn(async move {
+        tasks.spawn(async move {
             let mut buf = vec![0u8; buf_len];
             loop {
                 tokio::select! {
@@ -86,12 +90,12 @@ pub async fn run_http_mode(
                     }
                 }
             }
-        }));
+        });
 
         // Periodically ask the server who else is on the VPN.
         let out_pp = out_tx.clone();
         let cancel_pp = cancel.clone();
-        aux_tasks.push(tokio::spawn(async move {
+        tasks.spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_secs(PEER_REFRESH_SECS));
             iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -102,31 +106,43 @@ pub async fn run_http_mode(
                     }
                 }
             }
-        }));
+        });
 
         tun = Some(dev);
     }
 
-    let writer_task = tokio::spawn(writer_loop(writer, out_rx, shared.clone(), cancel.clone()));
-    let reader_task = tokio::spawn(reader_loop(
+    tasks.spawn(writer_loop(writer, out_rx, shared.clone(), cancel.clone()));
+    tasks.spawn(reader_loop(
         reader,
         streams.clone(),
         out_tx.clone(),
         tun,
-        shared,
+        shared.clone(),
         cancel.clone(),
     ));
+    if let Ok(mut s) = shared.lock() {
+        s.proxy_ready = true;
+    }
 
     let next_id = Arc::new(AtomicU32::new(1));
     loop {
         tokio::select! {
             _ = cancel.cancelled() => break,
+            Some(_) = conns.join_next() => {}
             accepted = listener.accept() => {
-                let (sock, _peer) = match accepted { Ok(v) => v, Err(_) => continue };
+                let (sock, _peer) = match accepted {
+                    Ok(v) => v,
+                    Err(e) => {
+                        // Typically out of file descriptors: back off, don't spin.
+                        debug!("http accept: {e}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                };
                 let id = next_id.fetch_add(1, Ordering::Relaxed);
                 let out = out_tx.clone();
                 let streams = streams.clone();
-                tokio::spawn(async move {
+                conns.spawn(async move {
                     if let Err(e) = handle_local(sock, id, out, streams).await {
                         debug!("http conn {id}: {e}");
                     }
@@ -134,11 +150,9 @@ pub async fn run_http_mode(
             }
         }
     }
-    writer_task.abort();
-    reader_task.abort();
-    for t in aux_tasks {
-        t.abort();
-    }
+    // Wait for them, so the TUN is really gone when the session is reported over.
+    conns.shutdown().await;
+    tasks.shutdown().await;
     Ok(())
 }
 
@@ -247,7 +261,7 @@ async fn handle_local(
 
     // Uplink: local socket → server.
     let out_up = out.clone();
-    let uplink = tokio::spawn(async move {
+    let uplink = async move {
         let mut buf = vec![0u8; 16384];
         loop {
             match rd.read(&mut buf).await {
@@ -268,21 +282,24 @@ async fn handle_local(
             }
         }
         let _ = out_up.send(Frame::StreamClose { id, error: None }).await;
-    });
+        // Half-closed: the response may still be coming down.
+        std::future::pending::<()>().await
+    };
 
     // Downlink: server → local socket.
-    while let Some(msg) = to_local_rx.recv().await {
-        match msg {
-            ToLocal::Data(d) => {
-                if wr.write_all(&d).await.is_err() {
-                    break;
-                }
+    let downlink = async {
+        while let Some(ToLocal::Data(d)) = to_local_rx.recv().await {
+            if wr.write_all(&d).await.is_err() {
+                break;
             }
-            ToLocal::Close => break,
         }
-    }
+    };
 
-    uplink.abort();
+    // Both directions run in this one task, so aborting it closes the socket.
+    tokio::select! {
+        _ = uplink => {}
+        _ = downlink => {}
+    }
     streams.lock().unwrap().remove(&id);
     Ok(())
 }

@@ -449,6 +449,9 @@ mod imp {
             // Arc<Session> clone) is gone before we return — deterministic
             // teardown across reconnects.
             let _ = self.session.shutdown();
+            // It may instead be parked handing a packet to a full channel that
+            // nobody drains any more; closing the channel releases it.
+            self.rx.get_mut().close();
             if let Some(handle) = self.reader.take() {
                 let _ = handle.join();
             }

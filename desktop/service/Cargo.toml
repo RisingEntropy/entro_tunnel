@@ -1,0 +1,46 @@
+# The privileged background service behind TUN mode on macOS and Windows.
+#
+# Library only: the desktop app's own executable doubles as the service binary
+# (see `dispatch`), so there is no second artifact to build, sign or bundle and
+# the service can never be a different build from the app that installed it.
+[package]
+name = "entrotunnel-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["tcp", "tls", "ws", "quic"]
+tcp = ["entrotunnel-client/tcp"]
+tls = ["entrotunnel-client/tls"]
+ws = ["entrotunnel-client/ws"]
+quic = ["entrotunnel-client/quic"]
+
+[dependencies]
+entrotunnel-core = { path = "../../core/core", default-features = false }
+entrotunnel-client = { path = "../../core/client-core", default-features = false }
+
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

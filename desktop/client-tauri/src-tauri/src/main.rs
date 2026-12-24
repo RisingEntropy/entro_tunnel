@@ -10,12 +10,15 @@
 //!
 //! At connect time the two are composed into the engine's `ClientConfig`.
 //!
-//! NOTE: global-proxy / VPN modes create a TUN device and need elevated
-//! privileges (root / Administrator).
+//! Global-proxy / VPN modes create a TUN device, which needs root / Administrator.
+//! On macOS and Windows those sessions run in a background service (see
+//! `entrotunnel-service`) and this app stays unprivileged; the user authorizes
+//! only when enabling or disabling that service. On Linux the app relaunches
+//! itself elevated.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -60,19 +63,22 @@ impl Drop for LogTeeWriter {
         if self.acc.is_empty() {
             return;
         }
-        let text = String::from_utf8_lossy(&self.acc);
-        if let Ok(mut q) = self.buf.lock() {
-            for line in text.split('\n') {
-                let line = line.trim_end();
-                if line.is_empty() {
-                    continue;
-                }
-                if q.len() >= LOG_CAP {
-                    q.pop_front();
-                }
-                q.push_back(line.to_string());
-            }
+        for line in String::from_utf8_lossy(&self.acc).split('\n') {
+            push_log(&self.buf, line.trim_end().to_string());
         }
+    }
+}
+
+/// Append one line to the log ring buffer.
+fn push_log(buf: &SharedLogs, line: String) {
+    if line.is_empty() {
+        return;
+    }
+    if let Ok(mut q) = buf.lock() {
+        if q.len() >= LOG_CAP {
+            q.pop_front();
+        }
+        q.push_back(line);
     }
 }
 
@@ -80,6 +86,7 @@ use entrotunnel_client::config::{ClientConfig, ConnectionSettings, Profile};
 use entrotunnel_client::engine::EngineHandle;
 use entrotunnel_client::Engine;
 use entrotunnel_core::config::SessionMode;
+use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -124,6 +131,9 @@ struct AppState {
     settings_path: PathBuf,
     engine: Mutex<Option<EngineHandle>>,
     status: Mutex<Status>,
+    /// Held while connecting, disconnecting or changing the service, so those
+    /// never interleave.
+    transition: tokio::sync::Mutex<()>,
     /// Captured tracing output for the Logs page.
     logs: SharedLogs,
     /// Set only by the tray "Quit" item: closing the window otherwise hides it to
@@ -156,12 +166,42 @@ fn load_profiles(path: &PathBuf) -> Vec<Profile> {
     Vec::new()
 }
 
+/// Replace `path` atomically. Going through a rename also lets us replace files
+/// owned by root, left behind by older builds that ran the whole app elevated.
+/// These files hold tokens, so they are readable by their owner only.
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut tmp = target.clone().into_os_string();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut f = options.open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        // Running elevated (Linux): the file still belongs to the user.
+        #[cfg(unix)]
+        if let (true, Some(dir)) = (process_is_elevated(), target.parent()) {
+            use std::os::unix::fs::MetadataExt;
+            let dir = std::fs::metadata(dir)?;
+            std::os::unix::fs::fchown(&f, Some(dir.uid()), Some(dir.gid()))?;
+        }
+        drop(f);
+        std::fs::rename(&tmp, &target)
+    };
+    write().map_err(|e| format!("save {}: {e}", path.display()))
+}
+
 fn save_profiles(path: &PathBuf, list: &[Profile]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    write_file(path, &text)
 }
 
 fn load_state(path: &PathBuf) -> LocalState {
@@ -176,7 +216,7 @@ fn save_state(path: &PathBuf, s: &LocalState) -> Result<(), String> {
         let _ = std::fs::create_dir_all(dir);
     }
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    write_file(path, &text)
 }
 
 /// Make `name` unique within `list` by appending " (2)", " (3)", … if needed.
@@ -285,7 +325,7 @@ fn export_profile_toml(state: tauri::State<AppState>, name: String) -> Result<To
     };
     std::fs::create_dir_all(&state.config_dir).map_err(|e| e.to_string())?;
     let path = state.config_dir.join(format!("{safe}.toml"));
-    std::fs::write(&path, &toml).map_err(|e| e.to_string())?;
+    write_file(&path, &toml)?;
 
     Ok(TomlExport {
         path: path.to_string_lossy().to_string(),
@@ -303,7 +343,7 @@ fn export_all_profiles(state: tauri::State<AppState>) -> Result<TomlExport, Stri
         .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&state.config_dir).map_err(|e| e.to_string())?;
     let path = state.config_dir.join("all-profiles.toml");
-    std::fs::write(&path, &toml).map_err(|e| e.to_string())?;
+    write_file(&path, &toml)?;
     Ok(TomlExport {
         path: path.to_string_lossy().to_string(),
         toml,
@@ -416,98 +456,6 @@ async fn relaunch_elevated(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// True if Touch ID is enabled for `sudo` (pam_tid.so present, uncommented, in
-/// either the system /etc/pam.d/sudo or the update-safe /etc/pam.d/sudo_local).
-/// When it is, we can elevate via `sudo` and the user gets a fingerprint sheet
-/// instead of a password box.
-#[cfg(target_os = "macos")]
-fn touchid_sudo_enabled() -> bool {
-    ["/etc/pam.d/sudo_local", "/etc/pam.d/sudo"]
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .any(|s| {
-            s.lines()
-                .map(str::trim_start)
-                .any(|l| !l.starts_with('#') && l.contains("pam_tid.so"))
-        })
-}
-
-#[cfg(target_os = "macos")]
-fn elevate_relaunch(exe: &str, cfg_dir: &str) -> Result<(), String> {
-    // We relaunch via `launchctl asuser <uid>` so the elevated instance is
-    // bootstrapped into the user's GUI (Aqua) session — a plain root process has
-    // no WindowServer access, which is why the menubar tray disappears and the
-    // window can't be reopened. The process still runs as root, so utun/routing
-    // work.
-    let uid = unsafe { libc::getuid() }; // this (unprivileged) GUI's user
-    let q = |s: &str| s.replace('\'', "'\\''"); // single-quote for /bin/sh
-    let inner = format!(
-        "launchctl asuser {uid} '{}' --config-dir '{}' >/dev/null 2>&1 &",
-        q(exe),
-        q(cfg_dir)
-    );
-
-    // If Touch ID for sudo is enabled, TRY `sudo` first: where the OS can present
-    // the biometric prompt, the user authorizes with a fingerprint and we're done.
-    // Caveat: `pam_tid` needs a controlling terminal to present the sheet, which a
-    // Finder-launched GUI app usually lacks — so sudo often can't prompt here.
-    // stdin=/dev/null makes that case fail FAST (never hangs), and we then fall
-    // back to the AppleScript password dialog below instead of leaving the user
-    // stuck (the bug that showed "authorization was cancelled" with no prompt).
-    if touchid_sudo_enabled() {
-        let ok = std::process::Command::new("/usr/bin/sudo")
-            .args(["/bin/sh", "-c"])
-            .arg(&inner)
-            .stdin(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            return Ok(());
-        }
-        // sudo could not authorize (no fingerprint prompt available in this
-        // context) — fall through to the reliable password dialog.
-    }
-
-    // Fallback: AppleScript's admin dialog. Apple routes this one through a
-    // password field, not Touch ID, but it always works from a GUI app.
-    let script = format!(
-        "do shell script \"{}\" with administrator privileges",
-        inner.replace('\\', "\\\\").replace('"', "\\\"")
-    );
-    let st = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if st.success() {
-        Ok(())
-    } else {
-        Err("authorization was cancelled".into())
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn elevate_relaunch(exe: &str, cfg_dir: &str) -> Result<(), String> {
-    // `Start-Process -Verb RunAs` triggers the UAC prompt and launches elevated.
-    let ps = format!(
-        "Start-Process -FilePath '{}' -ArgumentList '--config-dir','{}' -Verb RunAs",
-        exe.replace('\'', "''"),
-        cfg_dir.replace('\'', "''")
-    );
-    use std::os::windows::process::CommandExt;
-    let st = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW — no console flash (UAC still shows)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if st.success() {
-        Ok(())
-    } else {
-        Err("UAC elevation was cancelled".into())
-    }
-}
-
 #[cfg(all(unix, not(target_os = "macos")))]
 fn elevate_relaunch(exe: &str, cfg_dir: &str) -> Result<(), String> {
     // Linux: graphical sudo via pkexec (best-effort).
@@ -520,15 +468,66 @@ fn elevate_relaunch(exe: &str, cfg_dir: &str) -> Result<(), String> {
         .map_err(|e| format!("pkexec failed: {e} (install policykit, or run with sudo)"))
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(all(unix, not(target_os = "macos"))))]
 fn elevate_relaunch(_exe: &str, _cfg_dir: &str) -> Result<(), String> {
-    Err("elevation is not supported on this OS".into())
+    Err("not used on this OS: TUN modes run in the background service".into())
+}
+
+// ---- TUN background service (macOS / Windows) ------------------------------
+
+#[tauri::command]
+async fn service_status() -> entrotunnel_service::ServiceStatus {
+    entrotunnel_service::status().await
+}
+
+/// Enable TUN mode: install (or update) the service. One authorization prompt.
+#[tauri::command]
+async fn service_install(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    change_service(&state, entrotunnel_service::install).await
+}
+
+/// Disable TUN mode: remove the service. One authorization prompt.
+#[tauri::command]
+async fn service_uninstall(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    change_service(&state, entrotunnel_service::uninstall).await
+}
+
+/// Both operations stop the running service, so they are refused mid-session
+/// rather than silently dropping the user's tunnel.
+async fn change_service(state: &AppState, op: fn() -> Result<(), String>) -> Result<(), String> {
+    let _one_at_a_time = state
+        .transition
+        .try_lock()
+        .map_err(|_| "another operation is in progress".to_string())?;
+    let busy = {
+        let engine = state.engine.lock().unwrap();
+        engine.as_ref().is_some_and(|h| !h.task.is_finished())
+    };
+    if busy {
+        return Err("disconnect first".into());
+    }
+    if entrotunnel_service::status().await.busy {
+        return Err("the TUN service is in use by another user; disconnect there first".into());
+    }
+    tauri::async_runtime::spawn_blocking(op).await.map_err(|e| e.to_string())?
+}
+
+/// Start `cfg` where it can run: in this process, or — when it needs a TUN and
+/// this process is not privileged — in the background service.
+async fn start_engine(cfg: ClientConfig, needs_tun: bool, logs: SharedLogs) -> Result<EngineHandle, String> {
+    if !needs_tun || !entrotunnel_service::SUPPORTED || process_is_elevated() {
+        return Ok(Engine::start(cfg));
+    }
+    entrotunnel_service::client::start(cfg, move |line| push_log(&logs, line))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ---- engine control ------------------------------------------------------
 
 #[tauri::command]
 async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Result<(), String> {
+    let _transition = state.transition.lock().await;
     let profile = load_profiles(&state.profiles_path)
         .into_iter()
         .find(|p| p.name == name)
@@ -554,7 +553,9 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
     // creates one — both need root/admin.
     let needs_tun = matches!(cfg.mode, SessionMode::GlobalProxy | SessionMode::Vpn) || cfg.join_vpn;
     let requested_ip = cfg.requested_ip.map(|ip| ip.to_string());
-    let handle = Engine::start(cfg);
+    let handle = start_engine(cfg, needs_tun, state.logs.clone()).await?;
+    // The app is quitting: it only cleans up sessions it can see, so end this one.
+    let quitting = || state.quitting.load(Ordering::SeqCst);
 
     // The engine runs in the background. Wait briefly so that an immediate setup
     // failure — bad token, TLS error, connection refused, or (very commonly) a
@@ -567,6 +568,10 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
         }
         if waited >= 3000 {
             break false;
+        }
+        if quitting() {
+            let _ = handle.stop().await;
+            return Err("the app is quitting".into());
         }
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         waited += 150;
@@ -621,6 +626,7 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
 
 #[tauri::command]
 async fn disconnect(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let _transition = state.transition.lock().await;
     let handle = { state.engine.lock().unwrap().take() };
     let mut err = None;
     if let Some(h) = handle {
@@ -660,6 +666,23 @@ async fn ping_server(
 
 #[tauri::command]
 fn status(state: tauri::State<AppState>) -> Status {
+    // A session that ended by itself: keep the reason, so the user is told why.
+    let ended = {
+        let mut engine = state.engine.lock().unwrap();
+        if engine.as_ref().is_some_and(|h| h.task.is_finished()) { engine.take() } else { None }
+    };
+    if let Some(result) = ended.and_then(|h| h.task.now_or_never()) {
+        let error = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(e.to_string()),
+            Err(e) => Some(format!("engine task failed: {e}")),
+        };
+        if let Some(e) = &error {
+            tracing::error!("session ended: {e}");
+        }
+        state.status.lock().unwrap().error = error;
+    }
+
     // Read engine-side info first and drop the engine lock before locking status,
     // so we never hold both at once (all other paths lock engine before status —
     // keeping one global order avoids any lock-inversion deadlock).
@@ -731,7 +754,12 @@ fn quit_app(app: &AppHandle) {
         .store(true, Ordering::SeqCst);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let handle = { app.state::<AppState>().engine.lock().unwrap().take() };
+        let state = app.state::<AppState>();
+        // Let a connect / disconnect in progress finish cleaning up, but don't
+        // wait forever (an authorization dialog may be open).
+        let _transition =
+            tokio::time::timeout(std::time::Duration::from_secs(10), state.transition.lock()).await;
+        let handle = { state.engine.lock().unwrap().take() };
         if let Some(h) = handle {
             let _ = h.stop().await;
         }
@@ -771,6 +799,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    // This executable is also the TUN service and its installer.
+    if let Some(code) = entrotunnel_service::dispatch() {
+        std::process::exit(code);
+    }
+
     // Capture logs into a ring buffer (for the Logs page) while still printing to
     // stderr. `with_ansi(false)` keeps the captured lines free of color codes.
     let logs: SharedLogs = Arc::new(Mutex::new(VecDeque::with_capacity(LOG_CAP)));
@@ -783,7 +816,10 @@ fn main() {
         .with_writer(LogTee { buf: logs.clone() })
         .init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)));
+    builder
         .setup(move |app| {
             // Honor `--config-dir <path>` (passed when we relaunch elevated) so the
             // root/admin instance still reads the user's profiles; else the OS dir.
@@ -801,6 +837,7 @@ fn main() {
                 settings_path: dir.join("settings.json"),
                 engine: Mutex::new(None),
                 status: Mutex::new(Status::default()),
+                transition: tokio::sync::Mutex::new(()),
                 logs: logs.clone(),
                 quitting: AtomicBool::new(false),
             });
@@ -837,6 +874,9 @@ fn main() {
             gen_psk,
             is_elevated,
             relaunch_elevated,
+            service_status,
+            service_install,
+            service_uninstall,
             connect_profile,
             disconnect,
             status,

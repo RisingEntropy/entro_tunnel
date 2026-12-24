@@ -43,6 +43,8 @@ pub struct LiveStatus {
     pub assigned_ip: Option<Ipv4Addr>,
     /// VPN peers currently on the server (refreshed periodically; VPN mode only).
     pub peers: Vec<PeerInfo>,
+    /// The local HTTP proxy is accepting connections (HTTP / system-proxy modes).
+    pub proxy_ready: bool,
     /// Payload bytes sent from this client toward the tunnel/server.
     pub up_bytes: u64,
     /// Payload bytes received from the tunnel/server by this client.
@@ -139,6 +141,9 @@ async fn run_session(
     cancel: CancellationToken,
     shared: SharedStatus,
 ) -> Result<()> {
+    // However this session ends, stop every task it spawned.
+    let _end = cancel.clone().drop_guard();
+
     // Proxy chain: when configured with ≥2 valid hops, relay through them.
     if !cfg.chain.is_empty() {
         let hops = crate::chain::resolve_hops(&cfg.chain, &cfg.servers);
@@ -149,7 +154,11 @@ async fn run_session(
 
     // Pick the selected server (or fall back to a legacy single-server config).
     let server = cfg.active_server()?;
-    let server_ip = resolve_server(&server.host, server.port).await?;
+    // Dialing can block for a long time on a dead server; `cancel` must win.
+    let server_ip = tokio::select! {
+        _ = cancel.cancelled() => return Ok(()),
+        r = resolve_server(&server.host, server.port) => r?,
+    };
 
     let endpoint = Endpoint {
         host: server.host.clone(),
@@ -170,25 +179,32 @@ async fn run_session(
         mode = %cfg.mode,
         "connecting"
     );
-    let (sink, stream) = transport::connect(&endpoint, &security).await?;
-    let (mut writer, mut reader) = protocol::frames(sink, stream);
+    let dial = async {
+        let (sink, stream) = transport::connect(&endpoint, &security).await?;
+        let (mut writer, mut reader) = protocol::frames(sink, stream);
 
-    let hello = Hello {
-        version: PROTOCOL_VERSION,
-        token: server.token.clone(),
-        // System-proxy is a client-side concern; on the wire it is HTTP-proxy,
-        // so existing servers need no awareness of the new mode.
-        mode: cfg.mode.wire(),
-        requested_ip: cfg.requested_ip,
-        client_name: cfg.client_name.clone(),
-        join_vpn: cfg.join_vpn,
+        let hello = Hello {
+            version: PROTOCOL_VERSION,
+            token: server.token.clone(),
+            // System-proxy is a client-side concern; on the wire it is HTTP-proxy,
+            // so existing servers need no awareness of the new mode.
+            mode: cfg.mode.wire(),
+            requested_ip: cfg.requested_ip,
+            client_name: cfg.client_name.clone(),
+            join_vpn: cfg.join_vpn,
+        };
+        writer.send(&Frame::Hello(hello)).await?;
+
+        let welcome = match reader.recv().await? {
+            Frame::Welcome(w) => w,
+            Frame::Reject { reason } => return Err(Error::Auth(reason)),
+            other => return Err(Error::Protocol(format!("expected Welcome, got {other:?}"))),
+        };
+        Ok((writer, reader, welcome))
     };
-    writer.send(&Frame::Hello(hello)).await?;
-
-    let welcome = match reader.recv().await? {
-        Frame::Welcome(w) => w,
-        Frame::Reject { reason } => return Err(Error::Auth(reason)),
-        other => return Err(Error::Protocol(format!("expected Welcome, got {other:?}"))),
+    let (writer, reader, welcome) = tokio::select! {
+        _ = cancel.cancelled() => return Ok(()),
+        r = dial => r?,
     };
     info!(
         ip = %welcome.assigned_ip,
@@ -294,7 +310,11 @@ async fn run_chain_session(
     // server-side by the relay, so they don't need this.
     let hops = {
         let mut hops = hops;
-        match resolve_server(&hops[0].host, hops[0].port).await {
+        let resolved = tokio::select! {
+            _ = cancel.cancelled() => return Ok(()),
+            r = resolve_server(&hops[0].host, hops[0].port) => r,
+        };
+        match resolved {
             Ok(ip) => {
                 if hops[0].server_name.is_none() && hops[0].host.parse::<IpAddr>().is_err() {
                     hops[0].server_name = Some(hops[0].host.clone());
@@ -310,14 +330,17 @@ async fn run_chain_session(
     };
 
     // Egress: build the chain; the chosen mode runs at the last hop.
-    let chain = crate::chain::connect_chain(
+    let dial = crate::chain::connect_chain(
         &hops,
         final_mode,
         cfg.requested_ip,
         cfg.client_name.clone(),
         &cancel,
-    )
-    .await?;
+    );
+    let chain = tokio::select! {
+        _ = cancel.cancelled() => return Ok(()),
+        r = dial => r?,
+    };
     let crate::chain::ChainTunnel {
         writer,
         reader,
@@ -328,59 +351,74 @@ async fn run_chain_session(
     // When also joining the VPN, the LAN is the FIRST hop (a separate direct
     // connection that owns the displayed virtual IP + peer list). Otherwise the
     // egress tunnel's assigned IP is reported.
-    if cfg.join_vpn {
-        spawn_vpn_lan(&cfg, &hops[0], cancel.clone(), shared.clone());
-    } else if let Ok(mut s) = shared.lock() {
-        s.assigned_ip = Some(welcome.assigned_ip);
-    }
+    let lan = if cfg.join_vpn {
+        // A child token: losing the LAN must not take the egress down with it.
+        Some(spawn_vpn_lan(&cfg, &hops[0], cancel.child_token(), shared.clone()))
+    } else {
+        if let Ok(mut s) = shared.lock() {
+            s.assigned_ip = Some(welcome.assigned_ip);
+        }
+        None
+    };
+    let end = cancel.clone();
 
     // The egress tunnel never brings up the peer LAN itself (member = false); that
     // is the first-hop connection's job above.
-    match final_mode {
-        SessionMode::GlobalProxy => {
-            // Reconnect rebuilds the whole chain, re-handshaking the egress hop
-            // for the same virtual IP so routing stays valid.
-            let re_hops = hops.clone();
-            let re_name = cfg.client_name.clone();
-            let re_cancel = cancel.clone();
-            let reconnect = move |req_ip: Ipv4Addr| {
-                let hops = re_hops.clone();
-                let client_name = re_name.clone();
-                let cancel = re_cancel.clone();
-                async move {
-                    let ch = crate::chain::connect_chain(
-                        &hops,
-                        SessionMode::GlobalProxy,
-                        Some(req_ip),
-                        client_name,
-                        &cancel,
-                    )
-                    .await?;
-                    Ok((ch.writer, ch.reader, ch.welcome))
-                }
-            };
-            run_packet_mode(
-                &cfg,
-                welcome,
-                writer,
-                reader,
-                first_hop_ip,
-                false,
-                shared,
-                cancel,
-                reconnect,
-            )
-            .await
+    let egress = async move {
+        match final_mode {
+            SessionMode::GlobalProxy => {
+                // Reconnect rebuilds the whole chain, re-handshaking the egress hop
+                // for the same virtual IP so routing stays valid.
+                let re_hops = hops.clone();
+                let re_name = cfg.client_name.clone();
+                let re_cancel = cancel.clone();
+                let reconnect = move |req_ip: Ipv4Addr| {
+                    let hops = re_hops.clone();
+                    let client_name = re_name.clone();
+                    let cancel = re_cancel.clone();
+                    async move {
+                        let ch = crate::chain::connect_chain(
+                            &hops,
+                            SessionMode::GlobalProxy,
+                            Some(req_ip),
+                            client_name,
+                            &cancel,
+                        )
+                        .await?;
+                        Ok((ch.writer, ch.reader, ch.welcome))
+                    }
+                };
+                run_packet_mode(
+                    &cfg,
+                    welcome,
+                    writer,
+                    reader,
+                    first_hop_ip,
+                    false,
+                    shared,
+                    cancel,
+                    reconnect,
+                )
+                .await
+            }
+            SessionMode::HttpProxy => {
+                crate::proxy::run_http_mode(&cfg, welcome, writer, reader, false, shared, cancel).await
+            }
+            SessionMode::SystemProxy => {
+                let _sysproxy = crate::sysproxy::enable(&cfg.http_listen);
+                crate::proxy::run_http_mode(&cfg, welcome, writer, reader, false, shared, cancel).await
+            }
+            SessionMode::Vpn => unreachable!("handled above"),
         }
-        SessionMode::HttpProxy => {
-            crate::proxy::run_http_mode(&cfg, welcome, writer, reader, false, shared, cancel).await
-        }
-        SessionMode::SystemProxy => {
-            let _sysproxy = crate::sysproxy::enable(&cfg.http_listen);
-            crate::proxy::run_http_mode(&cfg, welcome, writer, reader, false, shared, cancel).await
-        }
-        SessionMode::Vpn => unreachable!("handled above"),
+    };
+    let result = egress.await;
+
+    // The session is not over until the LAN side has restored its routes too.
+    end.cancel();
+    if let Some(lan) = lan {
+        let _ = lan.await;
     }
+    result
 }
 
 /// Spawn a separate direct VPN connection to `hop0` so the client joins its peer
@@ -391,7 +429,7 @@ fn spawn_vpn_lan(
     hop0: &ServerEntry,
     cancel: CancellationToken,
     shared: SharedStatus,
-) {
+) -> tokio::task::JoinHandle<()> {
     let mut c = cfg.clone();
     c.mode = SessionMode::Vpn;
     c.join_vpn = false;
@@ -402,7 +440,7 @@ fn spawn_vpn_lan(
         if let Err(e) = run_session(c, cancel, shared).await {
             tracing::warn!("chain VPN LAN (first hop) ended: {e}");
         }
-    });
+    })
 }
 
 /// Outcome of bridging one transport connection.
@@ -553,6 +591,14 @@ where
     Fut: std::future::Future<Output = Result<(FrameWriter, FrameReader, Welcome)>> + Send,
 {
     let assigned_ip = welcome.assigned_ip;
+    // Look up rule domains first: DNS can be slow, and unlike the changes to the
+    // system below it is safe to interrupt.
+    let mut cfg = cfg.clone();
+    cfg.routes = tokio::select! {
+        _ = cancel.cancelled() => return Ok(()),
+        r = netcfg::resolve_rules(&cfg.routes) => r,
+    };
+    let cfg = &cfg;
     let tun = Arc::new(
         TunDevice::create(&TunConfig {
             name: cfg.tun_name.clone(),
@@ -651,6 +697,7 @@ where
 
     cancel.cancel();
     reader_task.abort();
+    let _ = reader_task.await; // it holds the TUN device
     info!("session closed; restoring network configuration");
     Ok(())
 }

@@ -3,7 +3,7 @@
 # at the repo root. Path-depends on the shared engine crates.
 [package]
 name = "entrotunnel-app"
-version = "1.3.6"
+version = "1.4.0"
 edition = "2021"
 
 [[bin]]
@@ -18,11 +18,14 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+futures = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 entrotunnel-client = { path = "../../../core/client-core" }
 entrotunnel-core = { path = "../../../core/core" }
+# TUN modes on macOS/Windows run inside this privileged background service.
+entrotunnel-service = { path = "../../service" }
 
 # Privilege detection (TUN modes need root/admin).
 [target.'cfg(unix)'.dependencies]
@@ -30,5 +33,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 is_elevated = "0.1"
+# A second launch focuses the running (tray) instance. macOS does this itself.
+tauri-plugin-single-instance = "=2.4.2"
 
 [workspace]

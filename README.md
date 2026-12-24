@@ -148,6 +148,7 @@ EntroTunnel/
 ├── server/               entrotunnel-server — server binary + web admin (axum)
 ├── desktop/
 │   ├── client-tauri/     Tauri desktop app (React + TS frontend, src-tauri backend)
+│   ├── service/          entrotunnel-service — privileged TUN service (macOS / Windows)
 │   └── cli/              entrotunnel-cli    — headless client
 ├── mobile/
 │   └── android/          Android app (Jetpack Compose) + rust/ JNI core

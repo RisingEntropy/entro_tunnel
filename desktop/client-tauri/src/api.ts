@@ -54,7 +54,7 @@ export interface ConnectionSettings {
   http_listen: string;
   // Also join the server's VPN peer LAN regardless of mode (reach other devices
   // by virtual IP). Implied true in "vpn" mode; in a proxy mode it adds a LAN TUN
-  // (needs admin/root). See ClientConfig::join_vpn in the Rust core.
+  // (runs in the TUN service). See ClientConfig::join_vpn in the Rust core.
   join_vpn?: boolean;
   routes?: RouteRule[];
   split_mode?: SplitMode;
@@ -98,6 +98,26 @@ export interface Status {
   down_bytes?: number;
 }
 
+// The privileged background service that runs TUN sessions on macOS / Windows.
+// Enabling and disabling it each ask for administrator approval once; nothing
+// else does. "unsupported" = this OS relaunches the app elevated instead (Linux).
+export type ServiceState =
+  | "unsupported"
+  | "not_installed"
+  | "running"
+  | "stopped"
+  | "denied"
+  | "outdated";
+
+export interface ServiceStatus {
+  state: ServiceState;
+  version?: string | null;
+  // Works, but was installed by a different app version.
+  update_available: boolean;
+  // A TUN session is running (possibly another user's).
+  busy: boolean;
+}
+
 export const MODE_LABEL: Record<Mode, string> = {
   global_proxy: "Global proxy (TUN)",
   system_proxy: "System proxy",
@@ -106,7 +126,7 @@ export const MODE_LABEL: Record<Mode, string> = {
 };
 
 export const MODE_HINT: Record<Mode, string> = {
-  global_proxy: "All traffic through the server via a virtual NIC (TUN). Needs admin/root.",
+  global_proxy: "All traffic through the server via a virtual NIC (TUN).",
   system_proxy: "Sets the OS system proxy to the local listener — proxy-aware apps use the tunnel, others are left alone.",
   http_proxy: "Only apps you point at the local HTTP proxy are tunnelled.",
   vpn: "Reach other devices connected to the same server by their virtual IP.",
@@ -140,6 +160,11 @@ export const api = {
   // Privilege handling for TUN modes (global proxy / VPN need root/admin).
   isElevated: () => invoke<boolean>("is_elevated"),
   relaunchElevated: () => invoke<void>("relaunch_elevated"),
+  serviceStatus: () => invoke<ServiceStatus>("service_status"),
+  // Enable TUN mode (also updates / repairs the service).
+  serviceInstall: () => invoke<void>("service_install"),
+  // Disable TUN mode.
+  serviceUninstall: () => invoke<void>("service_uninstall"),
   pingServer: (profile: string, server: string) =>
     invoke<number>("ping_server", { profile, server }),
 };

@@ -9,12 +9,14 @@
 //! [`apply`] returns a [`NetGuard`]; dropping it restores the previous routing
 //! and DNS state (best-effort, synchronously).
 
-use crate::config::ClientConfig;
+use crate::config::{ClientConfig, RouteRule};
 use entrotunnel_core::protocol::Welcome;
 use entrotunnel_core::{Error, Result};
 use std::net::IpAddr;
 
-/// Restores network state when dropped.
+/// Restores network state when dropped. Created before the first change and filled
+/// in along the way, so a failed or cancelled [`apply`] undoes what it had done.
+#[derive(Default)]
 pub struct NetGuard {
     /// `(command, args)` pairs to run on cleanup, in order.
     undo: Vec<(String, Vec<String>)>,
@@ -133,8 +135,7 @@ pub async fn apply(
 ) -> Result<NetGuard> {
     use entrotunnel_core::config::SessionMode;
 
-    let mut undo: Vec<(String, Vec<String>)> = Vec::new();
-    let mut resolv_backup = None;
+    let mut guard = NetGuard::default();
 
     let cidr = format!("{}/{}", welcome.assigned_ip, welcome.prefix_len);
     run_ip(&["addr", "add", &cidr, "dev", ifname]).await?;
@@ -153,7 +154,7 @@ pub async fn apply(
     // Split-tunnel rules first: resolve any domain targets while the original
     // routing/DNS is still in effect, then install them as more-specific routes
     // (so they win over the tunnel's catch-all regardless of mode).
-    apply_route_rules(cfg, ifname, &orig, server_ip, &mut undo).await;
+    apply_route_rules(cfg, ifname, &orig, server_ip, &mut guard.undo).await;
 
     match cfg.mode {
         SessionMode::GlobalProxy => {
@@ -162,7 +163,7 @@ pub async fn apply(
             if let Some((gw, dev)) = &orig {
                 let host = format!("{server_ip}/32");
                 try_ip(&["route", "add", &host, "via", gw, "dev", dev]).await;
-                undo.push(("ip".into(), vec!["route".into(), "del".into(), host]));
+                guard.undo.push(("ip".into(), vec!["route".into(), "del".into(), host]));
             } else {
                 tracing::warn!("no default route; server pin route skipped");
             }
@@ -176,9 +177,9 @@ pub async fn apply(
                 // Blacklist (default): capture ALL traffic + send DNS through the
                 // tunnel; the per-rule routes carve out direct exceptions.
                 run_ip(&["route", "add", "0.0.0.0/1", "dev", ifname]).await?;
-                undo.push(("ip".into(), vec!["route".into(), "del".into(), "0.0.0.0/1".into()]));
+                guard.undo.push(("ip".into(), vec!["route".into(), "del".into(), "0.0.0.0/1".into()]));
                 run_ip(&["route", "add", "128.0.0.0/1", "dev", ifname]).await?;
-                undo.push(("ip".into(), vec!["route".into(), "del".into(), "128.0.0.0/1".into()]));
+                guard.undo.push(("ip".into(), vec!["route".into(), "del".into(), "128.0.0.0/1".into()]));
 
                 // IPv6 default capture (::/1 + 8000::/1, mirroring the v4 split) so
                 // the host's own v6 default still exists underneath ours.
@@ -189,13 +190,13 @@ pub async fn apply(
                         if let Some((gw6, dev6)) = default_route6().await {
                             let host = format!("{s6}/128");
                             try_ip(&["-6", "route", "add", &host, "via", &gw6, "dev", &dev6]).await;
-                            undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), host]));
+                            guard.undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), host]));
                         }
                     }
                     try_ip(&["-6", "route", "add", "::/1", "dev", ifname]).await;
-                    undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "::/1".into()]));
+                    guard.undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "::/1".into()]));
                     try_ip(&["-6", "route", "add", "8000::/1", "dev", ifname]).await;
-                    undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "8000::/1".into()]));
+                    guard.undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "8000::/1".into()]));
                 } else if cfg.ipv6_killswitch {
                     // IPv6 leak protection (kill-switch): the server is v4-only, so
                     // the host's NATIVE IPv6 (e.g. a China-Telecom 240e:: address)
@@ -205,9 +206,9 @@ pub async fn apply(
                     // Link-local (fe80::/10) and on-link prefixes are more specific,
                     // so NDP/SLAAC keep working.
                     try_ip(&["-6", "route", "add", "unreachable", "::/1"]).await;
-                    undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "::/1".into()]));
+                    guard.undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "::/1".into()]));
                     try_ip(&["-6", "route", "add", "unreachable", "8000::/1"]).await;
-                    undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "8000::/1".into()]));
+                    guard.undo.push(("ip".into(), vec!["-6".into(), "route".into(), "del".into(), "8000::/1".into()]));
                     tracing::info!("IPv6 leak protection: server is v4-only — native IPv6 blocked while connected");
                 } else {
                     tracing::warn!("IPv6 kill-switch OFF: server is v4-only, so native IPv6 will bypass the tunnel and may leak your real IP/location");
@@ -215,7 +216,7 @@ pub async fn apply(
 
                 if !welcome.dns.is_empty() || !welcome.dns6.is_empty() {
                     if let Ok(prev) = std::fs::read_to_string("/etc/resolv.conf") {
-                        resolv_backup = Some(prev);
+                        guard.resolv_backup = Some(prev);
                     }
                     // v4 + v6 resolvers; both ride the tunnel via the routes above.
                     let body: String = welcome
@@ -240,7 +241,7 @@ pub async fn apply(
         SessionMode::HttpProxy | SessionMode::SystemProxy => {}
     }
 
-    Ok(NetGuard { undo, resolv_backup })
+    Ok(guard)
 }
 
 /// Bring up the TUN and route *only* the virtual subnet through it — used when a
@@ -249,17 +250,30 @@ pub async fn apply(
 /// auto-creates the on-link subnet route.)
 #[cfg(target_os = "linux")]
 pub async fn apply_vpn_lan(welcome: &Welcome, ifname: &str) -> Result<NetGuard> {
-    let mut undo: Vec<(String, Vec<String>)> = Vec::new();
+    let mut guard = NetGuard::default();
     let cidr = format!("{}/{}", welcome.assigned_ip, welcome.prefix_len);
     run_ip(&["addr", "add", &cidr, "dev", ifname]).await?;
     run_ip(&["link", "set", "dev", ifname, "mtu", &welcome.mtu.to_string()]).await?;
     run_ip(&["link", "set", "dev", ifname, "up"]).await?;
-    undo.push((
+    guard.undo.push((
         "ip".into(),
         vec!["addr".into(), "del".into(), cidr, "dev".into(), ifname.to_string()],
     ));
     tracing::info!("VPN LAN: virtual subnet reachable via {ifname} (proxy mode + join)");
-    Ok(NetGuard { undo, resolv_backup: None })
+    Ok(guard)
+}
+
+/// Replace domain targets with the addresses they currently resolve to.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub(crate) async fn resolve_rules(rules: &[RouteRule]) -> Vec<RouteRule> {
+    let mut out = Vec::new();
+    for rule in rules {
+        for target in resolve_rule_targets(&rule.target).await {
+            tracing::debug!("route rule {} → {target}", rule.target);
+            out.push(RouteRule { target, ..rule.clone() });
+        }
+    }
+    out
 }
 
 /// Resolve a rule target to one or more IPv4 CIDR strings. Domains are resolved
@@ -451,8 +465,7 @@ pub async fn apply(
 ) -> Result<NetGuard> {
     use entrotunnel_core::config::SessionMode;
 
-    let mut undo: Vec<(String, Vec<String>)> = Vec::new();
-    let mut resolv_backup = None;
+    let mut guard = NetGuard::default();
 
     let ip = welcome.assigned_ip.to_string();
     let gw = welcome.gateway.to_string();
@@ -468,7 +481,7 @@ pub async fn apply(
     }
 
     let orig_gw = default_gateway().await.ok();
-    apply_route_rules(cfg, ifname, &gw, &orig_gw, server_ip, &mut undo).await;
+    apply_route_rules(cfg, ifname, &gw, &orig_gw, server_ip, &mut guard.undo).await;
 
     // Capture the physical network service NOW — before the tunnel's
     // default-capture routes are added (after which `route get default` resolves
@@ -487,7 +500,7 @@ pub async fn apply(
             if let Ok(orig_gw) = default_gateway().await {
                 let host = server_ip.to_string();
                 let _ = run("route", &["add", "-host", &host, &orig_gw]).await;
-                undo.push(("route".into(), vec!["delete".into(), "-host".into(), host]));
+                guard.undo.push(("route".into(), vec!["delete".into(), "-host".into(), host]));
             }
 
             if cfg.split_mode == crate::config::SplitMode::Whitelist {
@@ -497,22 +510,22 @@ pub async fn apply(
             } else {
                 // Blacklist (default): capture ALL traffic + tunnel DNS.
                 run("route", &["add", "-net", "0.0.0.0/1", "-interface", ifname]).await?;
-                undo.push(("route".into(), vec!["delete".into(), "-net".into(), "0.0.0.0/1".into()]));
+                guard.undo.push(("route".into(), vec!["delete".into(), "-net".into(), "0.0.0.0/1".into()]));
                 run("route", &["add", "-net", "128.0.0.0/1", "-interface", ifname]).await?;
-                undo.push(("route".into(), vec!["delete".into(), "-net".into(), "128.0.0.0/1".into()]));
+                guard.undo.push(("route".into(), vec!["delete".into(), "-net".into(), "128.0.0.0/1".into()]));
 
                 // IPv6 default capture (::/1 + 8000::/1), when the server offers v6.
                 if welcome.assigned_ip6.is_some() {
                     if let IpAddr::V6(s6) = server_ip {
                         if let Some(gw6) = default_gateway6().await {
                             let _ = run("route", &["add", "-inet6", "-host", &s6.to_string(), &gw6]).await;
-                            undo.push(("route".into(), vec!["delete".into(), "-inet6".into(), "-host".into(), s6.to_string()]));
+                            guard.undo.push(("route".into(), vec!["delete".into(), "-inet6".into(), "-host".into(), s6.to_string()]));
                         }
                     }
                     let _ = run("route", &["add", "-inet6", "-net", "::/1", "-interface", ifname]).await;
-                    undo.push(("route".into(), vec!["delete".into(), "-inet6".into(), "-net".into(), "::/1".into()]));
+                    guard.undo.push(("route".into(), vec!["delete".into(), "-inet6".into(), "-net".into(), "::/1".into()]));
                     let _ = run("route", &["add", "-inet6", "-net", "8000::/1", "-interface", ifname]).await;
-                    undo.push(("route".into(), vec!["delete".into(), "-inet6".into(), "-net".into(), "8000::/1".into()]));
+                    guard.undo.push(("route".into(), vec!["delete".into(), "-inet6".into(), "-net".into(), "8000::/1".into()]));
                 } else if !cfg.ipv6_killswitch {
                     tracing::warn!("IPv6 kill-switch OFF: server is v4-only, so native IPv6 will bypass the tunnel and may leak your real IP/location");
                 } else if let Some(service) = &phys_service {
@@ -520,8 +533,9 @@ pub async fn apply(
                     // turn IPv6 OFF on the physical service — otherwise the host's
                     // NATIVE IPv6 (e.g. a China-Telecom 240e:: address) bypasses the
                     // tunnel and exposes the real IP/location. Restored on disconnect.
+                    // Undo first: this setting outlives the process.
+                    guard.undo.push(("networksetup".into(), vec!["-setv6automatic".into(), service.clone()]));
                     let _ = run("networksetup", &["-setv6off", service]).await;
-                    undo.push(("networksetup".into(), vec!["-setv6automatic".into(), service.clone()]));
                     tracing::info!("IPv6 leak protection: server v4-only — IPv6 disabled on \"{service}\" while connected");
                 } else {
                     tracing::warn!("server is v4-only but primary service not found; native IPv6 may leak");
@@ -529,7 +543,7 @@ pub async fn apply(
 
                 if !welcome.dns.is_empty() || !welcome.dns6.is_empty() {
                     if let Ok(prev) = std::fs::read_to_string("/etc/resolv.conf") {
-                        resolv_backup = Some(prev);
+                        guard.resolv_backup = Some(prev);
                     }
                     let body: String = welcome
                         .dns
@@ -554,14 +568,14 @@ pub async fn apply(
                         let mut set_args = vec!["-setdnsservers".to_string(), service.clone()];
                         set_args.extend(welcome.dns.iter().map(|i| i.to_string()));
                         set_args.extend(welcome.dns6.iter().map(|i| i.to_string()));
-                        let _ = run("networksetup", &set_args.iter().map(String::as_str).collect::<Vec<_>>()).await;
                         let mut restore = vec!["-setdnsservers".to_string(), service];
                         if prev_list.is_empty() {
                             restore.push("empty".to_string());
                         } else {
                             restore.extend(prev_list);
                         }
-                        undo.push(("networksetup".into(), restore));
+                        guard.undo.push(("networksetup".into(), restore));
+                        let _ = run("networksetup", &set_args.iter().map(String::as_str).collect::<Vec<_>>()).await;
                         tracing::info!("DNS (networksetup) → v4 {:?} v6 {:?}", welcome.dns, welcome.dns6);
                     } else {
                         tracing::warn!("could not find primary network service; DNS set only in /etc/resolv.conf");
@@ -571,7 +585,7 @@ pub async fn apply(
         }
         SessionMode::Vpn => {
             let _ = run("route", &["add", "-net", &subnet, "-interface", ifname]).await;
-            undo.push(("route".into(), vec!["delete".into(), "-net".into(), subnet]));
+            guard.undo.push(("route".into(), vec!["delete".into(), "-net".into(), subnet]));
             tracing::info!("VPN mode: virtual subnet reachable via {ifname}");
         }
         // No OS routing for proxy modes (the OS-proxy switch is handled by the
@@ -579,7 +593,7 @@ pub async fn apply(
         SessionMode::HttpProxy | SessionMode::SystemProxy => {}
     }
 
-    Ok(NetGuard { undo, resolv_backup })
+    Ok(guard)
 }
 
 /// Bring up the utun and route *only* the virtual subnet through it — used when a
@@ -587,7 +601,7 @@ pub async fn apply(
 /// so internet traffic keeps following the proxy mode.
 #[cfg(target_os = "macos")]
 pub async fn apply_vpn_lan(welcome: &Welcome, ifname: &str) -> Result<NetGuard> {
-    let mut undo: Vec<(String, Vec<String>)> = Vec::new();
+    let mut guard = NetGuard::default();
     let ip = welcome.assigned_ip.to_string();
     let gw = welcome.gateway.to_string();
     let mtu = welcome.mtu.to_string();
@@ -600,9 +614,9 @@ pub async fn apply_vpn_lan(welcome: &Welcome, ifname: &str) -> Result<NetGuard> 
     // Best-effort (like VPN-mode `apply`): a leftover route from a prior run must
     // not fail the whole connect. The utun device drop also removes its routes.
     let _ = run("route", &["add", "-net", &subnet, "-interface", ifname]).await;
-    undo.push(("route".into(), vec!["delete".into(), "-net".into(), subnet]));
+    guard.undo.push(("route".into(), vec!["delete".into(), "-net".into(), subnet]));
     tracing::info!("VPN LAN: virtual subnet reachable via {ifname} (proxy mode + join)");
-    Ok(NetGuard { undo, resolv_backup: None })
+    Ok(guard)
 }
 
 /// Install the per-destination split-tunnel routes (macOS).
@@ -804,8 +818,7 @@ pub async fn apply(
 ) -> Result<NetGuard> {
     use entrotunnel_core::config::SessionMode;
 
-    let mut undo: Vec<(String, Vec<String>)> = Vec::new();
-    let resolv_backup: Option<String> = None; // Windows uses adapter DNS, not resolv.conf
+    let mut guard = NetGuard::default();
 
     let ip = welcome.assigned_ip.to_string();
     let mask = prefix_to_mask(welcome.prefix_len);
@@ -823,7 +836,7 @@ pub async fn apply(
     let orig_gw = default_gateway().await;
     let tun_gw = welcome.gateway.to_string();
 
-    apply_route_rules(cfg, ifname, idx, &tun_gw, &orig_gw, server_ip, &mut undo).await;
+    apply_route_rules(cfg, ifname, idx, &tun_gw, &orig_gw, server_ip, &mut guard.undo).await;
 
     match cfg.mode {
         SessionMode::GlobalProxy => {
@@ -832,7 +845,7 @@ pub async fn apply(
             if let Some(gw) = &orig_gw {
                 let s = server_ip.to_string();
                 if run("route", &["add", &s, "mask", "255.255.255.255", gw]).await.is_ok() {
-                    undo.push(("route".into(), vec!["delete".into(), s]));
+                    guard.undo.push(("route".into(), vec!["delete".into(), s]));
                 }
             } else {
                 tracing::warn!("no default gateway; server pin route skipped");
@@ -848,7 +861,7 @@ pub async fn apply(
                         .await
                         .is_ok()
                     {
-                        undo.push((
+                        guard.undo.push((
                             "route".into(),
                             vec!["delete".into(), net.into(), "mask".into(), "128.0.0.0".into(), tun_gw.clone()],
                         ));
@@ -870,7 +883,7 @@ pub async fn apply(
                             .await
                             .is_ok()
                         {
-                            undo.push((
+                            guard.undo.push((
                                 "netsh".into(),
                                 vec![
                                     "interface".into(), "ipv6".into(), "delete".into(), "route".into(),
@@ -923,7 +936,7 @@ pub async fn apply(
         SessionMode::HttpProxy | SessionMode::SystemProxy => {}
     }
 
-    Ok(NetGuard { undo, resolv_backup })
+    Ok(guard)
 }
 
 /// Bring up the wintun adapter and route *only* the virtual subnet through it —
@@ -931,13 +944,12 @@ pub async fn apply(
 /// address creates the on-link subnet route; the adapter drop removes it.
 #[cfg(target_os = "windows")]
 pub async fn apply_vpn_lan(welcome: &Welcome, ifname: &str) -> Result<NetGuard> {
-    let undo: Vec<(String, Vec<String>)> = Vec::new();
     let ip = welcome.assigned_ip.to_string();
     let mask = prefix_to_mask(welcome.prefix_len);
     let mtu = welcome.mtu.to_string();
     set_adapter_ipv4(ifname, &ip, &mask, &mtu).await?;
     tracing::info!("VPN LAN: virtual subnet reachable via {ifname} (proxy mode + join)");
-    Ok(NetGuard { undo, resolv_backup: None })
+    Ok(NetGuard::default())
 }
 
 /// Install the per-destination split-tunnel routes (Windows).
@@ -1027,4 +1039,9 @@ pub async fn apply(
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub async fn apply_vpn_lan(_welcome: &Welcome, _ifname: &str) -> Result<NetGuard> {
     Err(Error::NotImplemented("VPN LAN routing is not implemented on this OS"))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub(crate) async fn resolve_rules(rules: &[RouteRule]) -> Vec<RouteRule> {
+    rules.to_vec()
 }

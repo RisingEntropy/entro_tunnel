@@ -35,6 +35,8 @@ import {
   ConnectionSettings,
   LocalState,
   RouteRule,
+  ServiceState,
+  ServiceStatus,
   activeServer,
   MODE_LABEL,
   MODE_HINT,
@@ -208,7 +210,7 @@ export default function App() {
         {page === "connections" && <Connections profiles={profiles} local={local} status={status} onChange={refresh} />}
         {page === "rules" && <RulesPage local={local} onChange={refresh} />}
         {page === "logs" && <Logs />}
-        {page === "settings" && <SettingsPage local={local} onChange={refresh} />}
+        {page === "settings" && <SettingsPage local={local} connected={status.connected} onChange={refresh} />}
       </main>
     </div>
   );
@@ -294,6 +296,7 @@ function Dashboard({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [askElevate, setAskElevate] = useState(false);
+  const [askService, setAskService] = useState<ServiceState | null>(null);
   const activeName = activeProfileName(local, profiles);
   const prof = profiles.find((p) => p.name === activeName);
   const srv = activeServer(prof);
@@ -322,24 +325,37 @@ function Dashboard({
     onChange();
   };
 
-  const toggle = async () => {
+  const run = async (op: () => Promise<void>) => {
     setErr(null);
-    const needsTun = mode === "global_proxy" || mode === "vpn" || join;
-    if (!connected && needsTun && elevated === false) {
-      setAskElevate(true);
-      return;
-    }
     setBusy(true);
     try {
-      if (connected) await api.disconnect();
-      else if (prof) await api.connect(prof.name);
-      onChange();
+      await op();
     } catch (e) {
-      setErr(String(e).replace(/^Error:\s*/, ""));
-      onChange();
+      setErr(errorText(e));
     } finally {
+      onChange();
       setBusy(false);
     }
+  };
+  const connect = () => run(async () => { if (prof) await api.connect(prof.name); });
+
+  const toggle = async () => {
+    setErr(null);
+    if (connected) return run(api.disconnect);
+    const needsTun = mode === "global_proxy" || mode === "vpn" || join;
+    if (needsTun && elevated === false) {
+      setBusy(true);
+      let service = await api.serviceStatus().catch(() => null);
+      // It may just be starting (login) or restarting; launchd waits up to 10s.
+      for (let i = 0; i < 24 && service?.state === "stopped"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        service = await api.serviceStatus().catch(() => null);
+      }
+      setBusy(false);
+      if (service?.state === "unsupported") return setAskElevate(true);
+      if (service && service.state !== "running") return setAskService(service.state);
+    }
+    return connect();
   };
 
   return (
@@ -443,6 +459,14 @@ function Dashboard({
       </section>
 
       {askElevate && <ElevationModal mode={mode} onClose={() => setAskElevate(false)} />}
+      {askService && (
+        <TunServiceModal
+          state={askService}
+          mode={mode}
+          onClose={() => setAskService(null)}
+          onReady={() => { setAskService(null); connect(); }}
+        />
+      )}
     </>
   );
 }
@@ -606,6 +630,125 @@ function Connections({ profiles, local, status, onChange }: { profiles: Profile[
   );
 }
 
+function errorText(e: unknown) {
+  return String(e).replace(/^Error:\s*/, "");
+}
+
+const SERVICE_TEXT: Record<ServiceState, { status: string; action: string; why: string }> = {
+  unsupported: { status: "Not available on this OS", action: "", why: "" },
+  running: { status: "Enabled", action: "Update", why: "" },
+  not_installed: {
+    status: "Disabled",
+    action: "Enable TUN mode",
+    why: "needs a virtual network adapter, which runs in a small background service.",
+  },
+  stopped: {
+    status: "Not responding",
+    action: "Repair",
+    why: "needs the TUN service, which is installed but not responding.",
+  },
+  denied: {
+    status: "Enabled for another user",
+    action: "Enable for this user",
+    why: "needs the TUN service, which was enabled by another user of this computer.",
+  },
+  outdated: {
+    status: "Update required",
+    action: "Update",
+    why: "needs the TUN service, which is from a different version of the app.",
+  },
+};
+
+// Shown when connecting in a TUN mode before the service is usable. On approval
+// it carries on connecting, so enabling TUN is a single flow.
+function TunServiceModal({ state, mode, onClose, onReady }: { state: ServiceState; mode: Mode; onClose: () => void; onReady: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const text = SERVICE_TEXT[state];
+  const enable = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.serviceInstall();
+      onReady();
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="modal">
+        <h3>{text.action}</h3>
+        <p className="hint"><b>{MODE_LABEL[mode]}</b> {text.why}</p>
+        <p className="hint">Administrator approval is needed this once. After that, opening the app, connecting and disconnecting will not ask again.</p>
+        {err && <div className="msg err">{err}</div>}
+        <div className="foot">
+          <button className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn" onClick={enable} disabled={busy}>{busy ? "Waiting for approval" : text.action}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Settings: the switch that enables / disables TUN mode as a whole.
+function TunServicePanel({ connected }: { connected: boolean }) {
+  const [service, setService] = useState<ServiceStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => api.serviceStatus().then(setService).catch(() => setService(null)), []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [load]);
+  if (!service || service.state === "unsupported") return null;
+
+  const act = async (op: () => Promise<void>) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await op();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+    await load();
+    setBusy(false);
+  };
+  const installed = service.state !== "not_installed";
+  const text = SERVICE_TEXT[service.state];
+  const needsFix = service.state !== "running" && installed;
+  return (
+    <div className="panel">
+      <PanelHead icon={<IconConnections size={19} />} title="TUN Mode" hint={busy ? "Waiting for approval" : text.status} />
+      <div className="switch-row">
+        <div>
+          <b>Enable TUN service</b>
+          <span>Runs the virtual network adapter for Global proxy and VPN. Turning it on or off asks for administrator approval; connecting does not.</span>
+        </div>
+        <label className="switch">
+          <input
+            type="checkbox"
+            checked={installed}
+            disabled={busy || connected}
+            onChange={() => act(installed ? api.serviceUninstall : api.serviceInstall)}
+          />
+          <span />
+        </label>
+      </div>
+      {connected && <p className="panel-copy">Disconnect to change this.</p>}
+      {!connected && (needsFix || (installed && service.update_available)) && (
+        <button className="btn ghost wide" disabled={busy} onClick={() => act(api.serviceInstall)}>
+          {text.action}{service.update_available && service.version ? ` (installed: ${service.version})` : ""}
+        </button>
+      )}
+      {err && <div className="msg err">{err}</div>}
+    </div>
+  );
+}
+
+// Linux only: there is no background service, so the app itself is elevated.
 function ElevationModal({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -950,7 +1093,7 @@ function RulesPage({ local, onChange }: { local: LocalState; onChange: () => voi
   );
 }
 
-function SettingsPage({ local, onChange }: { local: LocalState; onChange: () => void }) {
+function SettingsPage({ local, connected, onChange }: { local: LocalState; connected: boolean; onChange: () => void }) {
   const [s, setS] = useState<ConnectionSettings>(local.settings);
   const [saved, setSaved] = useState(false);
   const set = (k: keyof ConnectionSettings, v: unknown) => setS({ ...s, [k]: v });
@@ -991,6 +1134,7 @@ function SettingsPage({ local, onChange }: { local: LocalState; onChange: () => 
             <label className="switch"><input type="checkbox" checked={s.ipv6_killswitch ?? true} onChange={(e) => set("ipv6_killswitch", e.target.checked)} /><span /></label>
           </div>
         </div>
+        <TunServicePanel connected={connected} />
       </div>
     </>
   );
