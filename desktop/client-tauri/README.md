@@ -33,7 +33,7 @@ itself always runs as the normal user.
 
 - The app's own executable doubles as the service. Enabling TUN mode copies it to
   an admin-only location and registers it to start at boot:
-  - macOS: `/Library/PrivilegedHelperTools/app.entrotunnel.service`, launchd job
+  - macOS: `/Library/PrivilegedHelperTools/entrotunnel-service`, launchd job
     `app.entrotunnel.service`, log `/var/log/app.entrotunnel.service.log`
   - Windows: `C:\Program Files\EntroTunnel Service\`, service `EntroTunnelService`
 - Only the user who enabled it can use it. Any program running as that user can,

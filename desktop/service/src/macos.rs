@@ -14,8 +14,15 @@ use tokio_util::sync::CancellationToken;
 
 const LABEL: &str = "app.entrotunnel.service";
 const DIR: &str = "/Library/PrivilegedHelperTools";
-const BIN: &str = "/Library/PrivilegedHelperTools/app.entrotunnel.service";
-const ALLOW: &str = "/Library/PrivilegedHelperTools/app.entrotunnel.service.json";
+/// Must not end in `.service`: macOS takes that for a bundle directory, and
+/// Gatekeeper kills a plain executable with such a name on launch.
+const BIN: &str = "/Library/PrivilegedHelperTools/entrotunnel-service";
+const ALLOW: &str = "/Library/PrivilegedHelperTools/entrotunnel-service.json";
+/// Names used by the first 1.4.0 test build, which ran into exactly that.
+const OLD_FILES: [&str; 2] = [
+    "/Library/PrivilegedHelperTools/app.entrotunnel.service",
+    "/Library/PrivilegedHelperTools/app.entrotunnel.service.json",
+];
 const PLIST: &str = "/Library/LaunchDaemons/app.entrotunnel.service.plist";
 const SOCKET: &str = "/var/run/app.entrotunnel.service.sock";
 const LOG: &str = "/var/log/app.entrotunnel.service.log";
@@ -144,6 +151,10 @@ pub fn install_elevated(user: &str) -> Result<(), String> {
     write_root_file(ALLOW, &allow, 0o644).map_err(err(ALLOW))?;
     write_root_file(PLIST, plist().as_bytes(), 0o644).map_err(err(PLIST))?;
 
+    for f in OLD_FILES {
+        let _ = std::fs::remove_file(f);
+    }
+
     let service = format!("system/{LABEL}");
     let _ = launchctl(&["enable", &service]);
     launchctl(&["bootstrap", "system", PLIST])?;
@@ -161,7 +172,7 @@ pub fn uninstall_elevated() -> Result<(), String> {
     stop_daemon()?;
     // The plist goes last: it is what "installed" means, so a failure part-way
     // still leaves the uninstall button available.
-    for f in [SOCKET, BIN, ALLOW, LOG, PLIST] {
+    for f in OLD_FILES.into_iter().chain([SOCKET, BIN, ALLOW, LOG, PLIST]) {
         match std::fs::remove_file(f) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("remove {f}: {e}")),
             _ => {}
@@ -305,6 +316,12 @@ mod tests {
         let ok = Command::new("/usr/bin/plutil").arg("-lint").arg(&f).status().unwrap().success();
         std::fs::remove_file(&f).unwrap();
         assert!(ok);
+    }
+
+    /// launchd must be able to run the binary under the name we install it as.
+    #[test]
+    fn binary_name_is_not_a_bundle_extension() {
+        assert_eq!(Path::new(BIN).extension(), None);
     }
 
     #[test]
