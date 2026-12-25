@@ -101,6 +101,8 @@ export interface Status {
   down_bytes?: number;
   // The apps the current session was started to keep outside the tunnel.
   bypass_apps?: string[];
+  // The session runs in the background service, and ends if that is turned off.
+  in_service?: boolean;
 }
 
 // The privileged background service that runs TUN sessions on macOS / Windows.

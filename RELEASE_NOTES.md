@@ -1,5 +1,8 @@
 A self-hosted, end-to-end-encrypted VPN / proxy written in Rust. One engine powers a **server** (with a web admin panel), a **desktop GUI** (Tauri — macOS / Windows / Linux), a **CLI**, and an **Android** client. No plaintext anywhere — you run every hop yourself.
 
+## What's new in v1.5.1
+- 🔌 **Background service switch on the Dashboard** — turn the TUN service on or off at any time, also while connected (it asks before ending the connection). Off removes it completely; nothing stays running.
+
 ## What's new in v1.5.0
 - 🎯 **Apps outside the tunnel (macOS / Windows)** — pick programs that connect directly while everything else uses the tunnel, in Global proxy mode. Rules → Apps outside the tunnel; takes effect on the next connection. DNS lookups still go through the tunnel. The TUN service has to be updated for it, which asks for administrator approval once.
 

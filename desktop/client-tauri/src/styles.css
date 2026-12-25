@@ -295,6 +295,13 @@ select {
 .switch input:checked + span::after { transform: translateX(18px); }
 .switch input:disabled + span { opacity: .5; }
 
+.service-switch b { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.service-switch b .tag { display: inline-flex; margin: 0; padding: 1px 8px; font-size: 11px; font-weight: 500; }
+.service-switch b .tag.accent { color: var(--accent-2); }
+.service-switch b .tag.warn { color: var(--yellow); }
+.service-switch + .switch-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.service-confirm { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.service-confirm p { flex: 1; margin: 0; }
 .mini-list { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 14px; color: var(--muted); font-size: 12.5px; }
 .mini-list b { color: var(--text); font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 12px; font-weight: 500; }
 .tag-row { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 13px; }

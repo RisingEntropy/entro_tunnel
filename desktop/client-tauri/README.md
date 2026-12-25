@@ -26,8 +26,8 @@ itself always runs as the normal user.
 
 | Action | Asks for administrator approval |
 |---|---|
-| Enable TUN mode (first TUN connect, or Settings → TUN Mode) | once |
-| Disable TUN mode (Settings → TUN Mode) | once |
+| Turn the background service on (first TUN connect, or the switch on Dashboard / Settings) | once |
+| Turn it off (same switch; also disconnects a session that uses it) | once |
 | Open the app, connect, disconnect, reboot | no |
 | Update the app | only if the service protocol changed; otherwise optional |
 

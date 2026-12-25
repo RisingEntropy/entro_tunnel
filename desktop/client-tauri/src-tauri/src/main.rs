@@ -110,6 +110,8 @@ struct Status {
     down_bytes: u64,
     /// The apps the current session was started to keep outside the tunnel.
     bypass_apps: Vec<String>,
+    /// The current session runs in the background service, and ends with it.
+    in_service: bool,
 }
 
 /// One VPN peer shown in the GUI: its virtual IP and friendly name.
@@ -138,6 +140,8 @@ struct AppState {
     /// Held while connecting, disconnecting or changing the service, so those
     /// never interleave.
     transition: tokio::sync::Mutex<()>,
+    /// The service is being replaced or removed: a session that ends now was meant to.
+    changing_service: AtomicBool,
     /// Captured tracing output for the Logs page.
     logs: SharedLogs,
     /// Set only by the tray "Quit" item: closing the window otherwise hides it to
@@ -496,30 +500,43 @@ async fn service_uninstall(state: tauri::State<'_, AppState>) -> Result<(), Stri
     change_service(&state, entrotunnel_service::uninstall).await
 }
 
-/// Both operations stop the running service, so they are refused mid-session
-/// rather than silently dropping the user's tunnel.
+/// Both operations stop the running service, and with it our own session if that is
+/// where it runs (the UI says so first). The service restores the network before it
+/// goes. If the user declines the authorization, nothing has happened.
 async fn change_service(state: &AppState, op: fn() -> Result<(), String>) -> Result<(), String> {
     let _one_at_a_time = state
         .transition
         .try_lock()
         .map_err(|_| "another operation is in progress".to_string())?;
-    let busy = {
+    let ours = {
         let engine = state.engine.lock().unwrap();
         engine.as_ref().is_some_and(|h| !h.task.is_finished())
-    };
-    if busy {
-        return Err("disconnect first".into());
+    } && state.status.lock().unwrap().in_service;
+    if !ours && entrotunnel_service::status().await.busy {
+        return Err("the background service is in use by another user; disconnect there first".into());
     }
-    if entrotunnel_service::status().await.busy {
-        return Err("the TUN service is in use by another user; disconnect there first".into());
+
+    state.changing_service.store(true, Ordering::SeqCst);
+    let result = tauri::async_runtime::spawn_blocking(op).await.map_err(|e| e.to_string());
+    if ours && matches!(result, Ok(Ok(()))) {
+        let handle = { state.engine.lock().unwrap().take() };
+        if let Some(h) = handle {
+            let _ = h.stop().await; // already over; "the service was stopped" is no news
+        }
     }
-    tauri::async_runtime::spawn_blocking(op).await.map_err(|e| e.to_string())?
+    state.changing_service.store(false, Ordering::SeqCst);
+    result?
 }
 
-/// Start `cfg` where it can run: in this process, or — when it needs a TUN and
-/// this process is not privileged — in the background service.
-async fn start_engine(cfg: ClientConfig, needs_tun: bool, logs: SharedLogs) -> Result<EngineHandle, String> {
-    if !needs_tun || !entrotunnel_service::SUPPORTED || process_is_elevated() {
+/// Whether a session runs in the background service: when it needs a TUN and this
+/// process is not privileged itself.
+fn runs_in_service(needs_tun: bool) -> bool {
+    needs_tun && entrotunnel_service::SUPPORTED && !process_is_elevated()
+}
+
+/// Start `cfg` in the background service or in this process.
+async fn start_engine(cfg: ClientConfig, in_service: bool, logs: SharedLogs) -> Result<EngineHandle, String> {
+    if !in_service {
         return Ok(Engine::start(cfg));
     }
     entrotunnel_service::client::start(cfg, move |line| push_log(&logs, line))
@@ -558,7 +575,8 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
     let needs_tun = matches!(cfg.mode, SessionMode::GlobalProxy | SessionMode::Vpn) || cfg.join_vpn;
     let requested_ip = cfg.requested_ip.map(|ip| ip.to_string());
     let bypass_apps = cfg.bypass_apps.clone();
-    let handle = start_engine(cfg, needs_tun, state.logs.clone()).await?;
+    let in_service = runs_in_service(needs_tun);
+    let handle = start_engine(cfg, in_service, state.logs.clone()).await?;
     // The app is quitting: it only cleans up sessions it can see, so end this one.
     let quitting = || state.quitting.load(Ordering::SeqCst);
 
@@ -610,6 +628,7 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
             up_bytes: 0,
             down_bytes: 0,
             bypass_apps: Vec::new(),
+            in_service: false,
         };
         return Err(msg);
     }
@@ -627,6 +646,7 @@ async fn connect_profile(state: tauri::State<'_, AppState>, name: String) -> Res
         up_bytes: 0,
         down_bytes: 0,
         bypass_apps,
+        in_service,
     };
     Ok(())
 }
@@ -680,6 +700,7 @@ fn status(state: tauri::State<AppState>) -> Status {
     };
     if let Some(result) = ended.and_then(|h| h.task.now_or_never()) {
         let error = match result {
+            _ if state.changing_service.load(Ordering::SeqCst) => None,
             Ok(Ok(())) => None,
             Ok(Err(e)) => Some(e.to_string()),
             Err(e) => Some(format!("engine task failed: {e}")),
@@ -845,6 +866,7 @@ fn main() {
                 engine: Mutex::new(None),
                 status: Mutex::new(Status::default()),
                 transition: tokio::sync::Mutex::new(()),
+                changing_service: AtomicBool::new(false),
                 logs: logs.clone(),
                 quitting: AtomicBool::new(false),
             });

@@ -226,7 +226,7 @@ export default function App() {
           />
         )}
         {page === "logs" && <Logs />}
-        {page === "settings" && <SettingsPage local={local} connected={status.connected} onChange={refresh} />}
+        {page === "settings" && <SettingsPage local={local} inUse={status.connected && !!status.in_service} onChange={refresh} />}
       </main>
     </div>
   );
@@ -426,13 +426,6 @@ function Dashboard({
         </div>
 
         <div className="panel">
-          <PanelHead icon={<IconProfiles size={19} />} title="Profiles" hint={`${profiles.length} configured`} />
-          <div className="large-value">{prof?.name ?? "No profile"}</div>
-          <p className="panel-copy">Subscriptions and server credentials stay separate from local connection mode.</p>
-          <button className="btn ghost wide" onClick={goProfiles}>Manage profiles</button>
-        </div>
-
-        <div className="panel">
           <PanelHead icon={<IconProxy size={19} />} title="Proxy Mode" hint={connected ? "locked" : "switch anytime"} />
           <div className="mode-cards compact">
             {MODES.map((m) => (
@@ -447,6 +440,7 @@ function Dashboard({
 
         <div className="panel">
           <PanelHead icon={<IconSettings size={19} />} title="Network" hint={local.settings.http_listen} />
+          <TunServiceSwitch inUse={connected && !!status.in_service} onChange={onChange} />
           <div className="switch-row">
             <div>
               <b>Join VPN LAN</b>
@@ -461,6 +455,13 @@ function Dashboard({
             <span>TUN device</span><b>{local.settings.tun_name}</b>
             <span>HTTP proxy</span><b>{local.settings.http_listen}</b>
           </div>
+        </div>
+
+        <div className="panel">
+          <PanelHead icon={<IconProfiles size={19} />} title="Profiles" hint={`${profiles.length} configured`} />
+          <div className="large-value">{prof?.name ?? "No profile"}</div>
+          <p className="panel-copy">Subscriptions and server credentials stay separate from local connection mode.</p>
+          <button className="btn ghost wide" onClick={goProfiles}>Manage profiles</button>
         </div>
 
         <div className="panel">
@@ -652,9 +653,9 @@ function errorText(e: unknown) {
 
 const SERVICE_TEXT: Record<ServiceState, { status: string; action: string; why: string }> = {
   unsupported: { status: "Not available on this OS", action: "", why: "" },
-  running: { status: "Enabled", action: "Update", why: "" },
+  running: { status: "On", action: "Update", why: "" },
   not_installed: {
-    status: "Disabled",
+    status: "Off",
     action: "Enable TUN mode",
     why: "needs a virtual network adapter, which runs in a small background service.",
   },
@@ -664,7 +665,7 @@ const SERVICE_TEXT: Record<ServiceState, { status: string; action: string; why: 
     why: "needs the TUN service, which is installed but not responding.",
   },
   denied: {
-    status: "Enabled for another user",
+    status: "On for another user",
     action: "Enable for this user",
     why: "needs the TUN service, which was enabled by another user of this computer.",
   },
@@ -708,8 +709,8 @@ function TunServiceModal({ state, mode, onClose, onReady }: { state: ServiceStat
   );
 }
 
-// Settings: the switch that enables / disables TUN mode as a whole.
-function TunServicePanel({ connected }: { connected: boolean }) {
+// The background service's state and its on / off / update actions.
+function useTunService() {
   const [service, setService] = useState<ServiceStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -719,8 +720,6 @@ function TunServicePanel({ connected }: { connected: boolean }) {
     const t = setInterval(load, 3000);
     return () => clearInterval(t);
   }, [load]);
-  if (!service || service.state === "unsupported") return null;
-
   const act = async (op: () => Promise<void>) => {
     setBusy(true);
     setErr(null);
@@ -732,34 +731,62 @@ function TunServicePanel({ connected }: { connected: boolean }) {
     await load();
     setBusy(false);
   };
-  const installed = service.state !== "not_installed";
+  return { service, busy, err, setErr, act };
+}
+
+// Turns the background service on (install) and off (remove). `inUse`: the current
+// session runs in it, so turning it off or updating it also disconnects.
+function TunServiceSwitch({ inUse, onChange }: { inUse: boolean; onChange: () => void }) {
+  const { service, busy, err, setErr, act } = useTunService();
+  const [confirm, setConfirm] = useState<"off" | "update" | null>(null);
+  if (!service || service.state === "unsupported") return null;
+
+  const on = service.state !== "not_installed";
   const text = SERVICE_TEXT[service.state];
-  const needsFix = service.state !== "running" && installed;
+  const offerFix = on && (service.state !== "running" || service.update_available);
+  const run = (what: "on" | "off" | "update") => {
+    setConfirm(null);
+    act(what === "off" ? api.serviceUninstall : api.serviceInstall).then(onChange);
+  };
+  const ask = (what: "off" | "update") => {
+    setErr(null);
+    if (inUse) setConfirm(what);
+    else run(what);
+  };
   return (
-    <div className="panel">
-      <PanelHead icon={<IconConnections size={19} />} title="TUN Mode" hint={busy ? "Waiting for approval" : text.status} />
+    <div className="service-switch">
       <div className="switch-row">
         <div>
-          <b>Enable TUN service</b>
-          <span>Runs the virtual network adapter for Global proxy and VPN. Turning it on or off asks for administrator approval; connecting does not.</span>
+          <b>Background service <span className={"tag" + (service.state === "running" ? " accent" : on ? " warn" : "")}>{busy ? "Waiting for approval" : text.status}</span></b>
+          <span>Needed for Global proxy and VPN. Turning it on or off asks for administrator approval.</span>
         </div>
         <label className="switch">
-          <input
-            type="checkbox"
-            checked={installed}
-            disabled={busy || connected}
-            onChange={() => act(installed ? api.serviceUninstall : api.serviceInstall)}
-          />
+          <input type="checkbox" aria-label="Background service" checked={on} disabled={busy || confirm !== null} onChange={() => (on ? ask("off") : run("on"))} />
           <span />
         </label>
       </div>
-      {connected && <p className="panel-copy">Disconnect to change this.</p>}
-      {!connected && (needsFix || (installed && service.update_available)) && (
-        <button className="btn ghost wide" disabled={busy} onClick={() => act(api.serviceInstall)}>
+      {confirm && (
+        <div className="service-confirm">
+          <p className="panel-copy">{confirm === "off" ? "Turning it off" : "Updating it"} ends the current connection.</p>
+          <button className="btn ghost sm" onClick={() => setConfirm(null)}>Cancel</button>
+          <button className="btn sm" onClick={() => run(confirm)}>{confirm === "off" ? "Turn off" : "Update"}</button>
+        </div>
+      )}
+      {offerFix && !confirm && (
+        <button className="btn ghost wide" disabled={busy} onClick={() => ask("update")}>
           {text.action}{service.update_available && service.version ? ` (installed: ${service.version})` : ""}
         </button>
       )}
       {err && <div className="msg err">{err}</div>}
+    </div>
+  );
+}
+
+function TunServicePanel(props: { inUse: boolean; onChange: () => void }) {
+  return (
+    <div className="panel">
+      <PanelHead icon={<IconConnections size={19} />} title="TUN Mode" hint="virtual network adapter" />
+      <TunServiceSwitch {...props} />
     </div>
   );
 }
@@ -1241,7 +1268,7 @@ function AppPickerModal({ chosen, onClose, onAdd }: { chosen: string[]; onClose:
   );
 }
 
-function SettingsPage({ local, connected, onChange }: { local: LocalState; connected: boolean; onChange: () => void }) {
+function SettingsPage({ local, inUse, onChange }: { local: LocalState; inUse: boolean; onChange: () => void }) {
   const [s, setS] = useState<ConnectionSettings>(local.settings);
   const [saved, setSaved] = useState(false);
   const set = (k: keyof ConnectionSettings, v: unknown) => setS({ ...s, [k]: v });
@@ -1281,7 +1308,7 @@ function SettingsPage({ local, connected, onChange }: { local: LocalState; conne
             <label className="switch"><input type="checkbox" checked={s.ipv6_killswitch ?? true} onChange={(e) => set("ipv6_killswitch", e.target.checked)} /><span /></label>
           </div>
         </div>
-        <TunServicePanel connected={connected} />
+        <TunServicePanel inUse={inUse} onChange={onChange} />
       </div>
     </>
   );

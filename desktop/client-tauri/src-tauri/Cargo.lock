@@ -1065,7 +1065,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "entrotunnel-app"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "entrotunnel-client",
  "entrotunnel-core",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "entrotunnel-client"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "entrotunnel-core"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "entrotunnel-service"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "entrotunnel-client",
  "entrotunnel-core",
